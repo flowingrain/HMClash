@@ -114,6 +114,8 @@ UI 与交互规则独立维护在 [UI-INTERACTION-DESIGN.md](./UI-INTERACTION-DE
 
 ## v1.0 对外稳定与发布门禁
 
+v1.0 范围按 [V1.0-SCOPE.md](./V1.0-SCOPE.md) 收敛为 Release Blocker / Release Enhancement / Deferred 三类，不追求功能列表齐全。
+
 性能、崩溃、包体、隐私与用户文档；核心能力未达标前不进入 v1.0。发布前还须通过两项独立门禁：
 
 - **图标资产**：提供符合 HarmonyOS 规范的分层图标/多尺寸资产，清理脚本占位产物；不单独占用功能版本号。

@@ -62,4 +62,5 @@ docs/                   架构、设计、版本与验收文档
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - [docs/UI-INTERACTION-DESIGN.md](docs/UI-INTERACTION-DESIGN.md)
 - [docs/VERSION-PLAN.md](docs/VERSION-PLAN.md)
+- [docs/V1.0-SCOPE.md](docs/V1.0-SCOPE.md)
 - [docs/VERSION-CONTRACT.md](docs/VERSION-CONTRACT.md)
