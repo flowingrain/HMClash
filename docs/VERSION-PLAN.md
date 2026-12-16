@@ -34,7 +34,20 @@
 | **v0.9.5** | GeoIP/GeoSite 规则兼容 | 本机缺少 `Country.mmdb` / `geosite.dat` 时不再让整份订阅加载失败 | 已实现（构建与单测验证，真机验收通过）：导入/读取时跳过依赖缺失地理数据库的 `GEOIP`/`GEOSITE` 规则，规则列表为空时补 `MATCH,PROXY` 兜底，并在导入提示中说明 |
 | **v0.9.6** | 内置 Country.mmdb 资源 | 随包携带 `Country.mmdb` 并在运行时安装到应用可写的 meow home，保留 GEOIP 规则语义 | 已实现（构建与真机离线测速验证）：`geodata-install.ets` 复制 rawfile 到 `filesDir/meow`（UI/`:vpn` 两个进程均调用），内核新增 `hmclash_kernel_set_home_dir`；数据库缺失时仍走 v0.9.5 跳过降级 |
 | **v0.9.7** | 延迟测速配置兼容 | 含 GEOIP 规则与 mihomo DNS 代理标签的订阅可正常加载并完成离线测速 | 已实现（构建、单测与真机离线测速验证）：显式注入 `geodata.mmdb-path`，启用内核 `dns-encrypted`，转换 `#DIRECT`/`#RULES`/`#代理名` 后缀并保留规则路由语义 |
-| **v1.0** | 正式发布 | 达成 v0.2.5～v0.3.5、v0.7.1～v0.7.3、v0.8.1～v0.8.4、v0.9.1～v0.9.7 的退出条件，并通过图标规范资产、无 UDID 依赖 release 签名与重签文档门禁 | 未发布 |
+| **v0.10.1** | Release Blocker：provider 兼容 | `proxy-providers` 的 `use` / `include-all` 成员展开、更新与失败回退 | 未实现（计划；契约见 VERSION-CONTRACT） |
+| **v0.10.2** | Release Blocker：全局模式语义 | 全局模式可用代理出站、显式 `GLOBAL` 组语义、无可用代理明确报错 | 未实现（计划；契约见 VERSION-CONTRACT） |
+| **v0.10.3** | Release Blocker：Geo 资源管理 | `Country.mmdb` / `geosite.dat` 统一分发、版本/完整性校验与失败降级 | 未实现（计划；契约见 VERSION-CONTRACT） |
+| **v0.10.4** | Release Blocker：真实订阅兼容 | 脱敏真实订阅验收集覆盖 provider、策略组、rule-provider、协议、DNS、GEO | 未实现（计划；契约见 VERSION-CONTRACT） |
+| **v0.10.5** | Release Blocker：VPN 生命周期 | 连接/断开/授权/失败/前后台/内核退出/通道终止/网络切换下状态一致 | 未实现（计划；契约见 VERSION-CONTRACT） |
+| **v0.10.6** | Release Blocker：节点/模式真实验收 | provider 与真实订阅下节点选择、模式切换、持久化与实际出站一致 | 未实现（计划；契约见 VERSION-CONTRACT） |
+| **v0.10.7** | Release Blocker：连接/流量核心 | 连接记录、字节、规则/出站、流量汇总与历史真机可用且持久化 | 未实现（计划；契约见 VERSION-CONTRACT） |
+| **v0.10.8** | Release Blocker：运行配置一致性 | 区分拉取/解析/校验/内核加载/实际生效五态并正确提示 | 未实现（计划；契约见 VERSION-CONTRACT） |
+| **v0.11.1** | Enhancement：日志页与持久化 | 独立日志页、有界持久化、清理与导出（不阻塞 v1.0） | 未实现（计划；契约见 VERSION-CONTRACT） |
+| **v0.11.2** | Enhancement：连接时长 | 连接 `CreatedAt`/`ClosedAt`、活动/关闭时长与 RDB 迁移（不阻塞 v1.0） | 未实现（计划；契约见 VERSION-CONTRACT） |
+| **v0.11.3** | Enhancement：DNS/IPv6 设置 | DNS/IPv6 设置真实接线并影响内核与 VPN 行为（不阻塞 v1.0） | 未实现（计划；契约见 VERSION-CONTRACT） |
+| **v0.11.4** | Enhancement：rule-provider 管理 | 规则只读、rule-provider 状态/更新、规则匹配解释（不阻塞 v1.0） | 未实现（计划；契约见 VERSION-CONTRACT） |
+| **v0.11.5** | Enhancement：订阅刷新策略 | 前台间隔、恢复检查、系统允许的后台尝试与失败提示（不阻塞 v1.0） | 未实现（计划；契约见 VERSION-CONTRACT） |
+| **v1.0** | 正式发布 | 达成 v0.2.5～v0.3.5、v0.7.1～v0.7.3、v0.8.1～v0.8.4、v0.9.1～v0.9.7 与 v0.10.1～v0.10.8 的退出条件，并通过图标规范资产、无 UDID 依赖 release 签名与重签文档门禁；v0.11.x 不阻塞发布 | 未发布 |
 
 ## v0.1 配置与通道骨架（历史）
 
@@ -112,6 +125,33 @@ v0.8 的数据流、采集契约与页面边界详见 [ARCHITECTURE.md §7](./AR
 
 UI 与交互规则独立维护在 [UI-INTERACTION-DESIGN.md](./UI-INTERACTION-DESIGN.md)，设计基线参考高 Star Android 客户端 FlClash（移动端底部导航与状态卡层级）与 Clash Meta for Android（代理/连接列表信息组织）。本版本把设计 token、导航骨架与七个页面按文档统一改造：手机竖屏使用应用栏 + 底部四项一级导航 + 二级页返回，宽屏使用常驻侧栏；页面只使用 `shared/src/theme.ts` 的语义色与尺度，所有操作继续绑定真实状态。验收条件见 [VERSION-CONTRACT.md](./VERSION-CONTRACT.md) 的 v0.9.1～v0.9.3。
 
+## v0.10 Release Blocker 实现（计划）
+
+按 [V1.0-SCOPE.md](./V1.0-SCOPE.md) 的 Release Blocker 顺序实现，契约见 [VERSION-CONTRACT.md](./VERSION-CONTRACT.md) 对应版本：
+
+| 版本 | 原子交付 | 依赖 / 说明 |
+|---|---|---|
+| v0.10.1 | `proxy-providers` 成员展开与更新 | 配置模型、provider 刷新/失败回退、真实 provider 验证 |
+| v0.10.2 | 全局模式语义修正 | 全局代理语义、无可用代理报错、实际流量验收 |
+| v0.10.3 | GeoIP / GeoSite 资源分发与校验 | `Country.mmdb` 与 `geosite.dat` 统一管理、完整性与失败降级 |
+| v0.10.4 | 真实订阅配置兼容性验收集 | 脱敏配置夹具、关键场景端到端验证 |
+| v0.10.5 | VPN 生命周期与状态一致性 | 全生命周期边界与 UI/内核状态真实一致 |
+| v0.10.6 | 节点选择与模式切换真实功能验收 | provider/真实订阅下选择、切换、持久化与实际出站一致 |
+| v0.10.7 | 连接与流量统计基本可用性 | 记录、字节、规则/出站、汇总与历史持久化 |
+| v0.10.8 | 订阅更新与运行配置一致性 | 拉取/解析/校验/内核加载/实际生效五态与行为一致 |
+
+## v0.11 Release Enhancement（可选，不阻塞 v1.0）
+
+按 [V1.0-SCOPE.md](./V1.0-SCOPE.md) 的 Release Enhancement 尽量在 v1.0 前完成；未完成时可顺延至 v1.1，不作为 v1.0 阻塞项。契约见 VERSION-CONTRACT.md：
+
+| 版本 | 原子交付 | 说明 |
+|---|---|---|
+| v0.11.1 | 独立日志页与有界持久化 | 容量上限、清理、导出 |
+| v0.11.2 | 连接持续时间 | 创建/关闭时间、活动与关闭时长、RDB 迁移，不伪造关闭时间 |
+| v0.11.3 | DNS / IPv6 设置真实接线 | 设置真实影响内核/VPN 行为并验证 |
+| v0.11.4 | rule-provider 状态与更新管理 | 规则只读、provider 状态/更新、匹配解释；不做本地规则编辑 |
+| v0.11.5 | 订阅刷新策略完善 | 前台间隔、恢复检查、允许的后台尝试与失败提示 |
+
 ## v1.0 对外稳定与发布门禁
 
 v1.0 范围按 [V1.0-SCOPE.md](./V1.0-SCOPE.md) 收敛为 Release Blocker / Release Enhancement / Deferred 三类，不追求功能列表齐全。
@@ -123,9 +163,4 @@ v1.0 范围按 [V1.0-SCOPE.md](./V1.0-SCOPE.md) 收敛为 Release Blocker / Rele
 
 ## 候选与延后项
 
-- 应用分流：保留在 v1.0 之后；若提前，须单独立项评估 VPN 路由口径变更与权限限制。
-- 日志页/日志持久化：需先实现内核日志采集、缓冲与跨进程回传后端。
-- 规则编辑/规则集/provider 管理、DNS/主题/语言/通知/启动行为等设置项：需先实现对应后端接线。
-- 按应用流量统计：不在 v0.8 范围（v0.8 仅预留可空归属维度）；需单独研究 HarmonyOS 进程/socket 归属能力后再立项。
-- 按网站的完整识别：v0.8 只统计能识别出的域名/SNI/Host 或 DNS 映射，无可靠域名的连接保留 IP 并标明来源，不承诺覆盖所有 QUIC/加密流量。
-- 内核完整能力（meow-rs full feature 补全）：可行性验证见 [KERNEL-FULL-FEASIBILITY.md](./KERNEL-FULL-FEASIBILITY.md)——条件可行，需先修复 crates 拉取与锁文件更新，再单独立项分配版本号。
+Deferred 项及延后说明统一维护在 [V1.0-SCOPE.md](./V1.0-SCOPE.md#deferred)，本文件不重复展开；其中按应用分流、按应用流量统计、完整 QUIC 域名识别与 meow-rs full feature 均未分配版本号，需单独立项评估后再进入后续版本计划。
