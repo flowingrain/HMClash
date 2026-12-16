@@ -244,7 +244,7 @@ interface ClashProfile {
 
 - `npm run check`：TypeScript 类型检查、分层门禁、HAP 骨架门禁、Vitest 单测。
 - `npm run build:kernel`：用工作区 `.toolchain/` 的 Rust 工具链与 OHOS NDK 交叉编译 `kernel/` 为 `libhmclash_kernel.a`（BoringSSL 使用 `patches/boring-sys-5.6.1` 关闭 benchmark 探测；lwIP 使用无空格 sysroot）。
-- `npm run build:hap`：调用 DevEco 自带 Node/JBR 的 hvigor 执行 `assembleHap`；CMake 将静态库链接进 `libhmclash_napi.so` 并打包 `libc++_shared.so`；构建后由 `scripts/verify-native.mjs` 校验内核符号、NAPI 注册与 HAP 内容。配置签名后 `SignHap` 产出 `entry-default-signed.hap`；未配置签名时产出 unsigned HAP，公开分支只提供 `debug` / `release` 签名配置模板（本地填写方式见 `signing/README.md`），真实证书与密码不入库。
+- `npm run build:hap`：调用 DevEco 自带 Node/JBR 的 hvigor 执行 `assembleHap`；CMake 将静态库链接进 `libhmclash_napi.so` 并打包 `libc++_shared.so`；构建后由 `scripts/verify-native.mjs` 校验内核符号、NAPI 注册与 HAP 内容。配置后 `SignHap` 产出 `entry-default-signed.hap`；未配置真实签名时产出 unsigned HAP，仓库只提供 `build-profile.json5` 的 `debug` / `release` 签名配置模板（本地改为真实签名的步骤见 `signing/README.md`），真实证书、profile、密码与签名文件被 `.gitignore` 忽略、不入库。
 
 ## 9. 已知限制
 
@@ -257,4 +257,4 @@ interface ClashProfile {
 - 独立日志页与有界持久化日志已实现；rule-provider 提供只读状态与手动更新，不做本地规则编辑；DNS/IPv6 设置与默认 DNS/国内外分流已接线，深色模式/语言/通知/启动行为仍不做空开关。
 - `Country.mmdb`/`geosite.dat` 不随公开仓库分发：`npm run fetch:geodata` 可从 MetaCubeX/meta-rules-dat 获取并校验，生成校验 manifest 放进 rawfile；`npm run build:hap` 在缺失时自动尝试下载（`HMCLASH_SKIP_GEODATA_FETCH=1` 可跳过），失败时降级继续构建。应用安装器校验后原子替换，失败保留既有有效资源；缺失时按类型跳过 GEOIP/GEOSITE 规则。
 - 后台保活受系统连续任务策略约束，不承诺强制常驻；按应用分流与按应用流量统计尚未实现。
-- 图标为脚本生成的矢量占位资产，非专业设计稿；公开分支只提供 `debug`/`release` 签名配置模板，真实证书、profile 与密码不入库，调试 profile 绑定设备 UDID，换设备或证书过期需重新签名。
+- 图标为脚本生成的矢量占位资产，非专业设计稿；仓库只提供 `debug`/`release` 签名配置模板，真实证书、profile 与密码不入库且已被 `.gitignore` 忽略，调试 profile 绑定设备 UDID，换设备或证书过期需按 `signing/README.md` 重新签名。

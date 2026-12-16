@@ -6,7 +6,9 @@
  * 记录 size 与 FNV-1a 供应用安装时校验；sha256 记录在日志中便于构建发布核对。
  */
 import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import * as http from 'node:http';
 import path from 'node:path';
 
 const SOURCES = [
@@ -62,6 +64,53 @@ function parseArgs(argv) {
   return { outDir, offlineDir };
 }
 
+function detectWindowsSystemProxy() {
+  if (process.platform !== 'win32') return '';
+  try {
+    const output = execFileSync(
+      'reg',
+      ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'],
+      { encoding: 'utf8', windowsHide: true },
+    );
+    if (!/ProxyEnable\s+REG_DWORD\s+0x1/i.test(output)) return '';
+    const match = output.match(/ProxyServer\s+REG_SZ\s+([^\r\n]+)/i);
+    if (!match) return '';
+    const raw = match[1].trim();
+    if (raw.includes('=')) {
+      const entries = raw.split(';');
+      for (const entry of entries) {
+        const lower = entry.toLowerCase();
+        if (lower.startsWith('https=')) return `http://${entry.slice(6)}`;
+      }
+      for (const entry of entries) {
+        if (entry.toLowerCase().startsWith('http=')) return `http://${entry.slice(5)}`;
+      }
+      return '';
+    }
+    return raw.startsWith('http://') || raw.startsWith('https://') ? raw : `http://${raw}`;
+  } catch {
+    return '';
+  }
+}
+
+function configureProxy() {
+  if (typeof http.setGlobalProxyFromEnv !== 'function') return;
+  const hasEnvProxy = Boolean(
+    process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.ALL_PROXY ||
+    process.env.https_proxy || process.env.http_proxy || process.env.all_proxy,
+  );
+  if (hasEnvProxy) {
+    http.setGlobalProxyFromEnv();
+    return;
+  }
+  const systemProxy = detectWindowsSystemProxy();
+  if (systemProxy.length === 0) return;
+  process.env.HTTPS_PROXY = systemProxy;
+  process.env.HTTP_PROXY = systemProxy;
+  http.setGlobalProxyFromEnv();
+  console.log('[geodata] 检测到本机系统代理，下载将通过代理进行');
+}
+
 function describeError(error) {
   if (error instanceof Error) {
     const cause = error.cause;
@@ -101,6 +150,7 @@ async function obtain(entry, offlineDir) {
 
 const { outDir, offlineDir } = parseArgs(process.argv.slice(2));
 try {
+  configureProxy();
   fs.mkdirSync(outDir, { recursive: true });
   const manifest = { version: new Date().toISOString(), files: {} };
   for (const entry of SOURCES) {

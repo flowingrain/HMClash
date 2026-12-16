@@ -48,11 +48,20 @@ npm run fetch:geodata
 
 - 离线或不想联网时设置 `HMCLASH_SKIP_GEODATA_FETCH=1` 可跳过构建自动下载；
 - 自动下载失败不会中断构建，应用会按可用性跳过缺失的 `GEOIP` / `GEOSITE` 规则并用 `MATCH,PROXY` 兜底；
+- 下载会读取 `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` 环境变量；Windows 未设置这些环境变量时会自动使用系统代理（如本机 Clash/VPN 的系统代理），直连 GitHub 不稳定时请确认系统代理已开启；
 - 更新数据只需重新执行 `npm run fetch:geodata`。
 
 ## 签名
 
-仓库只提供 `build-profile.json5` 中 `debug` / `release` 两套签名配置模板，不包含证书、私钥或密码。本地签名材料的放置与填写方式见 [signing/README.md](signing/README.md)；真实签名材料不入库。未配置签名时 `npm run build:hap` 产出 unsigned HAP。
+仓库中的 `build-profile.json5` 只提供 `debug` / `release` 两套签名配置模板，不包含证书、私钥或密码；`signing/` 下的真实签名文件（以及 `*.p12`、`*.p7b`、`*.cer` 等）已加入 `.gitignore`，不会随代码提交。
+
+要构建签名 HAP，需要把模板改为真实签名：
+
+1. 准备调试或发布证书、profile、keystore（可使用 DevEco Studio 自动签名或自行申请），放到 `signing/debug/`、`signing/release/` 或本机路径。
+2. 将 `build-profile.json5` 中对应签名配置的 `certpath`、`profile`、`storeFile`、`keyAlias`、`keyPassword`、`storePassword` 占位符替换为本地真实值，并把 `app.products[0].signingConfig` 指向 `debug` 或 `release`（也可通过 DevEco 项目结构选择）。
+3. 真实签名路径、密码和签名文件只保留在本地，不要提交；详细步骤见 [signing/README.md](signing/README.md)。
+
+未配置真实签名时 `npm run build:hap` 产出 unsigned HAP。调试 profile 绑定设备 UDID，换设备或证书过期需要重新签名。
 
 ## 项目结构
 
