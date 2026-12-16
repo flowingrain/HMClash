@@ -8,10 +8,13 @@ HarmonyOS 的 `VpnExtensionAbility` 只负责创建虚拟网卡 `vpn-tun` 与配
 
 ```text
 UI 进程（EntryAbility / ArkUI）
-  ├─ 页面组件（当前 HomePage，目标为多页面外壳）
+  ├─ AppShell + 页面（Home / Proxy / Profiles / Connections / Traffic / Rules / Settings）
+  ├─ AppStore（共享 UI 状态）
   ├─ ProfileService ── ProfileStorePort ── PreferencesProfileStore
   │                  └─ SubscriptionFetcher ── HttpSubscriptionFetcher
+  ├─ TrafficService ── TrafficLedgerPort ── RdbTrafficStore
   ├─ VpnController ── vpnExtension.start/stopVpnExtensionAbility / 公共事件
+  ├─ SubscriptionScheduler
   └─ delay-probe ── libhmclash_napi.so（离线节点测速）
 
               want.parameters（config / selections / mode）
@@ -20,6 +23,8 @@ UI 进程（EntryAbility / ArkUI）
 
 :vpn 进程（HmVpnExtAbility）
   ├─ VpnConnection（TUN fd / protect / getAddressesByName）
+  ├─ geodata-install → filesDir/meow/Country.mmdb / kernelBridge.setHomeDir
+  ├─ TrafficRuntime → kernelBridge.trafficCollect / TrafficStatsEngine / RdbTrafficStore
   └─ kernelBridge ── libhmclash_napi.so ── Rust 内核（hmclash_kernel）
                                          ├─ meow-config / meow-tunnel
                                          ├─ meow-proxy / meow-dns / meow-listener
@@ -30,11 +35,11 @@ UI 进程（EntryAbility / ArkUI）
 
 | 层 | 目录 | 职责 | 允许依赖 |
 |---|---|---|---|
-| core | `core/clash-core/` | YAML/配置模型、规则解析、分享链接转换、订阅 URL/端口、节点选择模型、连接状态机 | 仅自身 |
-| shared | `shared/` | 格式化、错误文本、跨进程事件名、测速常量与延迟格式化 | 仅自身 |
-| storage | `storage/` | `ProfileStorePort` 端口与内存实现 | core |
-| features | `features/clash/` | 页面 UI、档案服务、订阅调度、VPN 控制、规则/测速辅助服务 | core、storage、shared + 平台 API |
-| entry | `entry/` | HAP、EntryAbility、HmVpnExtAbility、Preferences 实现、native 桥接 | 全部 |
+| core | `core/clash-core/` | YAML/配置模型、规则解析、分享链接转换、订阅 URL/端口、节点选择模型、连接状态机、GeoIP/DNS 兼容、流量统计引擎 | 仅自身 |
+| shared | `shared/` | 格式化、错误文本、跨进程事件名、测速/流量工具、主题与导航 token | 仅自身 |
+| storage | `storage/` | `ProfileStorePort`、`TrafficLedgerPort` 端口与内存实现 | core |
+| features | `features/clash/` | 页面 UI、共享状态、档案服务、订阅调度、VPN 控制、流量服务与测速适配 | core、storage、shared + 平台 API |
+| entry | `entry/` | HAP、EntryAbility、HmVpnExtAbility、Preferences/RDB 实现、native 桥接与 GeoIP 安装 | 全部 |
 
 约束由 `scripts/check-layering.mjs` 检查：`core`、`shared` 不引用 `@ohos`/`@kit`；`storage` 只依赖 `core`；`features` 之间互不依赖；平台实现留在 `entry` 或 `features` 的平台适配文件中。`scripts/check-hap-skeleton.mjs` 检查 HAP 骨架、`ohos.permission.INTERNET` 与 `type: "vpn"` 扩展声明。
 
@@ -45,6 +50,7 @@ UI 进程（EntryAbility / ArkUI）
 - `core/clash-core/src/yaml.ts` 实现 YAML 子集：缩进映射、块状列表、行内 `{k: v}` / `[a, b]`、标量；不支持锚点、多文档、块标量。
 - `config.ts` 处理 base64 订阅解码、Clash 配置解析，输出 `ClashConfig`（`mode` / `proxies` / `proxyGroups` / `rules` / `raw`）；`parseRule` 只解析规则文本供展示与统计，规则匹配只在 native 内核执行。
 - `share-links.ts` 将 `vless://`、`vmess://`、`trojan://`、`ss://` 分享链接（单条、换行列表、base64 包装列表）转换为 Clash YAML；无法解析的条目显式报错或在部分有效时给出跳过提示。
+- `geodata.ts` 与 `dns-compat.ts` 处理 GeoIP 规则降级、`geodata.mmdb-path` 注入以及 mihomo DNS 后缀（`#DIRECT` / `#RULES` / `#代理名`）到 meow-rs `?proxy=` / `dns.respect-rules` 的转换。
 - 订阅链接导入由 `subscription.ts` 定义 `parseSubscriptionUrl` 与 `SubscriptionFetcher` 端口；平台实现 `features/clash/src/subscription-client.ets` 用 `@kit.NetworkKit http` 拉取并携带 Clash UA。`ProfileService.importUrl()` 复用统一内容规整逻辑后写入档案，并保留 `url`。
 
 ### 3.2 档案与持久化
@@ -62,7 +68,7 @@ interface ClashProfile {
 }
 ```
 
-`ProfileStorePort` 提供档案增删查、激活项与策略组选择表（`getSelections` / `setSelection`）读写；`MemoryProfileStore` 用于纯 TS 测试，`PreferencesProfileStore` 通过 ArkData Preferences 持久化档案、激活项、选择表和连接模式。`ProfileService` 是配置域业务入口：导入、刷新、切换、连接模式读写、策略组选择持久化与当前生效配置解析。`subscription-scheduler.ets` 在应用存活期间每 6 小时调用 `refreshSubscriptions()`；刷新先拉取并校验，再覆盖旧档案，失败保留旧配置。
+`ProfileStorePort` 提供档案增删查、激活项与策略组选择表（`getSelections` / `setSelection`）读写；`MemoryProfileStore` 用于纯 TS 测试，`PreferencesProfileStore` 通过 ArkData Preferences 持久化档案、激活项、选择表和连接模式。`ProfileService` 是配置域业务入口：导入、刷新、切换、连接模式读写、策略组选择持久化与当前生效配置解析；`activeContent()` 读取配置时按 `installGeodata` 返回的路径写入 `geodata.mmdb-path` 并执行 mihomo DNS 标签兼容转换，供 UI 离线测速与 `:vpn` 内核共用。`TrafficLedgerPort` 由 `entry` 的 `RdbTrafficStore` 实现，保存流量历史与连接明细。`subscription-scheduler.ets` 在应用存活期间每 6 小时调用 `refreshSubscriptions()`；刷新先拉取并校验，再覆盖旧档案，失败保留旧配置。
 
 ### 3.3 策略组与连接方式
 
@@ -116,21 +122,25 @@ interface ClashProfile {
 
 | C ABI | 作用 |
 |---|---|
+| `hmclash_kernel_set_home_dir` | 设置 meow-rs 资源目录（GeoIP/GeoSite 等），须在加载配置前调用 |
 | `hmclash_kernel_start` / `stop` / `running` | 启动/停止/查询内核 |
 | `hmclash_kernel_traffic` | 读取累计 rx/tx 字节 |
+| `hmclash_kernel_traffic_collect` | 按 `cursor` 增量采集连接流量、备注与内核日志（JSON） |
 | `hmclash_kernel_select` | 切换运行中策略组的成员选择 |
 | `hmclash_kernel_set_mode` | 切换 `rule` / `global` / `direct` |
 | `hmclash_kernel_test_delay` | 对运行中内核的 `route_snapshot().proxies` 做 HTTP 延迟探测 |
 | `hmclash_kernel_probe_delays` | 未连接时离线构建配置并探测节点延迟 |
-| `hmclash_kernel_connections` | 返回活动与最近关闭连接摘要（JSON） |
+| `hmclash_kernel_connections` | 返回活动与最近关闭连接摘要（旧接口保留） |
 
 ### 5.3 NAPI 桥接
 
-`entry/src/main/cpp/napi_bridge.cpp` 构建为 `libhmclash_napi.so`，导出 `start` / `stop` / `onTraffic` / `state` / `select` / `setMode` / `testDelay` / `probeDelays` / `connections` / `protectDone` / `resolveDone`。异步 `start`、`testDelay`、`probeDelays` 使用 async work 在 worker 线程执行 native 调用，保持 JS 线程可响应 protect/resolve 回调，避免阻塞死锁；`ResolveHostC` 等回调通过 threadsafe function 等待 `resolveDone` 票号完成。
+`entry/src/main/cpp/napi_bridge.cpp` 构建为 `libhmclash_napi.so`，导出 `start` / `stop` / `onTraffic` / `state` / `select` / `setMode` / `setHomeDir` / `testDelay` / `probeDelays` / `connections` / `trafficCollect` / `protectDone` / `resolveDone`。异步 `start`、`testDelay`、`probeDelays` 使用 async work 在 worker 线程执行 native 调用，保持 JS 线程可响应 protect/resolve 回调，避免阻塞死锁；`ResolveHostC` 等回调通过 threadsafe function 等待 `resolveDone` 票号完成。
 
 ### 5.4 连接记录与可观测性
 
-内核启动时开启 `tunnel.set_connection_notes(true)`，由 meow-rs `Statistics` 维护活动连接与最近关闭连接。v0.8.1 起 `kernel/src/traffic.rs` 的 `TrafficCollector` 每 100 ms 采样完整活动连接与最近关闭记录，维护会话 `session_id`、连接 `connection_id` 与单调 `cursor`，并经 `hmclash_kernel_traffic_collect(after_cursor)` 输出不截断增量 JSON：单连接累计 `upload`/`download`（活动实时更新、关闭保留最终值）、`action`/`leaf`（proxy/direct/reject）、目标 `authority`/`host`/`dstIp`/`dstPort`、`hostSource`（sni/http_host/dns/ip）、命中规则、出站链与 `closed`；拒绝连接的尝试字节标为 `blocked`。旧的 `hmclash_kernel_connections` 仍保留但不再作为连接页数据源。NAPI 侧导出 `trafficCollect(afterCursor)`，输出缓冲区按需扩容。
+内核启动时开启 `tunnel.set_connection_notes(true)`，由 meow-rs `Statistics` 维护活动连接与最近关闭连接。`kernel/src/traffic.rs` 的 `TrafficCollector` 每 100 ms 采样完整活动连接与最近关闭记录，维护会话 `session_id`、连接 `connection_id` 与单调 `cursor`，并经 `hmclash_kernel_traffic_collect(after_cursor)` 输出不截断增量 JSON：单连接累计 `upload`/`download`（活动实时更新、关闭保留最终值）、`action`/`leaf`（proxy/direct/reject）、目标 `authority`/`host`/`dstIp`/`dstPort`、`hostSource`（sni/http_host/dns/ip）、命中规则、出站链与 `closed`；拒绝连接的尝试字节标为 `blocked`。旧的 `hmclash_kernel_connections` 仍保留但不再作为连接页数据源。NAPI 侧导出 `trafficCollect(afterCursor)`，输出缓冲区按需扩容。
+
+内核同时通过 `diagnostics.rs` 的全局 tracing 订阅器收集 worker 线程日志与每连接 `ConnNotes`，随 `hmclash_kernel_traffic_collect` 的快照顶层 `logs` 及连接记录 `notes` 返回；连接页可就地展开查看，不新增独立日志页或诊断按钮。
 
 ## 6. 前端架构与状态
 
@@ -138,7 +148,7 @@ interface ClashProfile {
 
 页面结构、导航与交互规范以 [UI-INTERACTION-DESIGN.md](./UI-INTERACTION-DESIGN.md) 为唯一权威；本节只记录组件分工。`features/clash/` 采用 `AppShell` + 共享状态层 + 独立页面：`AppShell` 在手机竖屏用顶部应用栏 + 底部四项一级导航（首页/代理/配置/设置）+ 二级页返回，宽屏/横屏用常驻侧栏列出全部页面（入口分组与宽度阈值在 `shared/src/navigation.ts`，设计尺度在 `shared/src/theme.ts`）；页面包括 `HomePage`、`ProxyPage`、`ProfilesPage`、`ConnectionsPage`、`TrafficPage`、`RulesPage` 与 `SettingsPage`。`AppStore` 统一维护 VPN 快照、档案、当前配置/规则、模式、策略组选择、测速结果、切换状态、连接记录、流量账本快照与提示消息，各页面只读取同一快照并调用 store 动作，不各自维护业务状态；底层业务仍由 `VpnController`（VPN、流量、测速、连接记录）、`ProfileService`（档案、选择、模式、刷新）与 `TrafficService`（账本查询/清理/保留期）单例提供。
 
-v0.7.1 已补齐：实时速率由 `shared` 累计值差分计算并与累计量分列；当前节点摘要取自激活 select 组；节点/模式切换等待扩展确认后报成功，扩展 `setMode`/`select` 失败会中止启动并回传错误；测速结果为 `success`/`timeout`/`failed` 结构化状态；连接记录经 `core/clash-core/src/connections.ts` 解析为结构化摘要；激活档案不显示「使用」，删除需确认，订阅刷新失败就地展示。
+状态一致性要点：实时速率由 `shared` 累计值差分计算并与累计量分列；当前节点摘要取自激活 select 组；节点/模式切换等待扩展确认后报成功，扩展 `setMode`/`select` 失败会中止启动并回传错误；测速结果为 `success`/`timeout`/`failed` 结构化状态；连接记录经 `core/clash-core/src/connections.ts` 解析为结构化摘要；激活档案不显示「使用」，删除需确认，订阅刷新失败就地展示。
 
 ### 6.2 信息架构与状态
 
@@ -161,14 +171,14 @@ v0.7.1 已补齐：实时速率由 `shared` 累计值差分计算并与累计量
 | 连接页（活跃/最近关闭记录） | 内核游标采集 `trafficCollect(0)` + RDB `trafficService.listConnections` | 单连接字节、命中规则、出站链与状态；TLS/HTTP 连接显示嗅探到的 SNI/Host，其余保留 IP 并标明来源；不含应用归属 |
 | 流量页（汇总/历史/节点/目标） | `TrafficService.snapshot(range)`（RDB 账本） | 与连接页共享同一采集/账本源；总流量不含 blocked；IP 目标标为 IP 来源，不展示应用维度 |
 | 规则页（只读） | `ClashConfig.rules` | 不支持编辑、规则集与 rule-provider |
-| 日志页 | 暂无后端日志缓冲/回传 | 后端具备前不加入口 |
-| 设置页 | 仅部分已接线（连接方式、刷新等） | IPv6/DNS/主题/语言/通知/启动行为未接线前不展示假开关 |
+| 日志页 | 内核日志与连接备注随采集快照进入连接页 | 独立日志页与持久化尚未实现，不加入口 |
+| 设置页 | 只读信息项 + 流量历史保留期与清理 | IPv6/DNS/主题/语言/通知/启动行为未接线前不展示假开关 |
 
 ### 6.5 视觉规范
 
 视觉规范唯一来源是 [UI-INTERACTION-DESIGN.md](./UI-INTERACTION-DESIGN.md)，可执行 token 集中在 `shared/src/theme.ts`（`COLORS`、`RADIUS`、`SPACING`、`FONT`、`NAV`、`CONTENT_MAX_WIDTH_VP`、`toneColors()`）；页面禁止硬编码语义色，状态标签统一通过 `StatusBadge` 渲染。深色模式尚未实现。
 
-## 7. 流量统计子系统（v0.8 已实现，构建与单测验证，真机验收通过）
+## 7. 流量统计子系统
 
 ### 7.1 总体数据流
 
@@ -215,19 +225,17 @@ v0.7.1 已补齐：实时速率由 `shared` 累计值差分计算并与累计量
 
 - `npm run check`：TypeScript 类型检查、分层门禁、HAP 骨架门禁、Vitest 单测。
 - `npm run build:kernel`：用工作区 `.toolchain/` 的 Rust 工具链与 OHOS NDK 交叉编译 `kernel/` 为 `libhmclash_kernel.a`（BoringSSL 使用 `patches/boring-sys-5.6.1` 关闭 benchmark 探测；lwIP 使用无空格 sysroot）。
-- `npm run build:hap`：调用 DevEco 自带 Node/JBR 的 hvigor 执行 `assembleHap`；CMake 将静态库链接进 `libhmclash_napi.so` 并打包 `libc++_shared.so`；构建后由 `scripts/verify-native.mjs` 校验内核符号、NAPI 注册与 HAP 内容，DevEco 自动签名产出 `entry-default-signed.hap`。
+- `npm run build:hap`：调用 DevEco 自带 Node/JBR 的 hvigor 执行 `assembleHap`；CMake 将静态库链接进 `libhmclash_napi.so` 并打包 `libc++_shared.so`；构建后由 `scripts/verify-native.mjs` 校验内核符号、NAPI 注册与 HAP 内容。配置签名后 `SignHap` 产出 `entry-default-signed.hap`；未配置签名时产出 unsigned HAP，公开分支只提供 `debug` / `release` 签名配置模板（本地填写方式见 `signing/README.md`），真实证书与密码不入库。
 
 ## 9. 已知限制
 
-- 节点选择仅覆盖 `proxies:` 直接声明的 `type: select` 组；`proxy-providers` 的 `use`/`include-all` 成员未展开，`url-test`/`fallback` 等自动组不可手动指定；已连接切换依赖断开重连，不支持热切换。
-- 分享链接生成的 Clash YAML 不含 `GLOBAL` 组；当前内核在全局模式无 `GLOBAL` 组时回退 DIRECT，因此「全局」模式并不等于强制走代理。为支持 DNS/QUIC，v0.9.4 起分享链接解析出的 vless/vmess/trojan/ss 节点默认 `udp: true`；若节点本身不支持 UDP，仍会在连接备注/内核日志中看到 UDP 拨号失败。
-- 节点测速是 HTTP 延迟/可用性探测，不是带宽测速；仅覆盖当前激活 select 策略组的可测成员，内置策略不参与；结果只在界面内存保留。
-- 连接记录/流量历史已由 v0.8 子系统提供：内核侧采集保留单会话活动连接与最多 4096 条已关闭记录，账本保留期默认 30 天（可设 7/30/90 天）；仍不含时长与应用归属（RDB 预留 `app_id` 可空列）。v0.8.1～v0.8.4 已完成构建与单测验证，真机验收通过。
-- 流量目标来源中 `sni` 表示嗅探得到的主机名（内核不区分 TLS SNI 与 HTTP Host 嗅探时统一归此来源），`http_host` 用于 HTTP/HTTPS 入站携带的主机，`dns` 用于客户端/DNS 解析得到的域名，`ip` 表示无可靠域名仅保留 IP。
+- 节点选择覆盖配置中 `type: select` 的策略组，但只展开组内直接声明的 `proxies` 成员；`proxy-providers` 的 `use`/`include-all` 成员未展开，`url-test`/`fallback` 等自动组不可作为独立可选手动指定；已连接切换依赖断开重连，不支持热切换。
+- 分享链接生成的 Clash YAML 不含 `GLOBAL` 组；当前内核在全局模式无 `GLOBAL` 组时回退 DIRECT，因此「全局」模式并不等于强制走代理。分享链接节点默认 `udp: true` 以支持 DNS/QUIC；若节点本身不支持 UDP，仍会在连接备注/内核日志中看到 UDP 拨号失败。
+- 节点测速是 HTTP 延迟/可用性探测，不是带宽测速；仅覆盖当前激活 select 策略组的可测成员，内置策略不参与；结果只在界面内存保留。含 GEOIP 规则与 mihomo DNS 代理标签的订阅可正常加载并完成离线测速。
+- 连接记录/流量历史：内核侧采集保留单会话活动连接与最多 4096 条已关闭记录，账本保留期默认 30 天（可设 7/30/90 天）；仍不含连接时长与应用归属（RDB 预留 `app_id` 可空列）。
+- 流量目标来源中 `sni` 表示嗅探得到的主机名（内核不区分 TLS SNI 与 HTTP Host 嗅探时统一归此来源），`http_host` 用于 HTTP/HTTPS 入站携带的主机，`dns` 用于客户端/DNS 解析得到的域名，`ip` 表示无可靠域名仅保留 IP；UDP/QUIC 与非 HTTP/TLS 连接没有可靠域名。
 - 订阅刷新仅在应用进程存活期间每 6 小时执行；没有独立后台调度；旧档案未保存 URL 的需重新导入后才能刷新；分享链接暂不支持 `hysteria2`/`tuic` 与带 `plugin` 的 `ss`。
-- 日志页、规则编辑/规则集/rule-provider、DNS/IPv6/主题/语言/通知/启动行为设置尚无后端接线，不在 UI 提供空入口。
-- v0.9.6 随包携带 `Country.mmdb`（`entry/src/main/resources/rawfile/Country.mmdb`，大体积本地构建资源不入 Git），UI 进程与 `:vpn` 进程启动时复制到 `filesDir/meow/Country.mmdb` 并通过 `hmclash_kernel_set_home_dir` 设置 meow 资源目录；数据库缺失时降级为 v0.9.5 的规则跳过逻辑。`geosite.dat` 仍未内置，`GEOSITE` 规则在缺少该文件时仍会被跳过。v0.9.7 起 `installGeodata` 返回实际数据库路径并传入 `ProfileService`，`activeContent()` 显式写入 `geodata.mmdb-path`（不依赖跨模块共享状态或默认 HOME 解析）；同时把 mihomo DNS 的 `#DIRECT`/`#RULES`/`#代理名` 后缀转换为 meow-rs 的 `?proxy=` 与 `dns.respect-rules: true`，避免被当成 SNI 导致证书主机名不匹配。
-- v0.9.1～v0.9.4 已实现（构建与单测验证，真机验收通过）：独立设计规范与 token、手机底部导航/应用栏/二级页返回与宽屏侧栏、七个页面按规范改造；v0.9.4 的内核 tracing 环形日志与连接 `ConnNotes` 通过采集快照进入连接页；设计规范见 [UI-INTERACTION-DESIGN.md](./UI-INTERACTION-DESIGN.md)。
-- v0.7.1～v0.7.3 已完成构建与单测验证，真机验收通过：侧边栏/多页面壳、共享状态层、统一视觉规范与自适应布局已接入；深色模式另议。
-- 后台保活受系统连续任务策略约束，不承诺强制常驻；应用分流尚未实现。
-- 图标为脚本生成的矢量占位资产，非专业设计稿；`build-profile.json5` 只提供 `debug` / `release` 签名配置模板，真实证书、profile 与密码不入库（见 `signing/README.md`），调试 profile 绑定设备 UDID，换设备或证书过期需重新签名。
+- 独立日志页与日志持久化尚未实现（连接页可展开最近内核日志与连接备注）；规则编辑/规则集/rule-provider、DNS/IPv6/深色模式/语言/通知/启动行为设置尚无后端接线，不在 UI 提供空入口。
+- `Country.mmdb` 不随公开仓库分发，本地构建需放到 `entry/src/main/resources/rawfile/Country.mmdb`；缺失时跳过依赖 GeoIP/GeoSite 的规则。`geosite.dat` 仍未内置，缺少该文件时 `GEOSITE` 规则会被跳过；mihomo DNS 的 `#DIRECT`/`#RULES`/`#代理名` 后缀已在配置读取时转换为 meow-rs 语法。
+- 后台保活受系统连续任务策略约束，不承诺强制常驻；按应用分流与按应用流量统计尚未实现。
+- 图标为脚本生成的矢量占位资产，非专业设计稿；公开分支只提供 `debug`/`release` 签名配置模板，真实证书、profile 与密码不入库，调试 profile 绑定设备 UDID，换设备或证书过期需重新签名。
