@@ -11,6 +11,9 @@ import {
   VPN_CONNECTIONS_RESULT_EVENT,
   VPN_DELAY_REQUEST_EVENT,
   VPN_DELAY_RESULT_EVENT,
+  VPN_GROUPS_REQUEST_EVENT,
+  VPN_GROUPS_RESULT_EVENT,
+  VPN_SESSION_PARAM,
   VPN_STATUS_EVENT,
   VPN_TRAFFIC_EVENT,
 } from '@hmclash/shared';
@@ -39,10 +42,13 @@ export default class HmVpnExtAbility extends VpnExtensionAbility {
   private bridgeStarted = false;
   private delaySubscriber: commonEventManager.CommonEventSubscriber | null = null;
   private trafficRuntime: TrafficRuntime | null = null;
+  private session: string = '';
 
   onCreate(want: Want): void {
     logInfo('VPN Extension 启动');
     installGeodata(this.context);
+    const rawSession = want.parameters?.[VPN_SESSION_PARAM];
+    this.session = typeof rawSession === 'string' ? rawSession : '';
     const config = want.parameters?.[CONFIG_PARAM];
     if (typeof config !== 'string' || config.length === 0) {
       this.notify(false, '未收到 Clash 配置');
@@ -73,6 +79,9 @@ export default class HmVpnExtAbility extends VpnExtensionAbility {
 
   onDestroy(): void {
     logInfo('VPN Extension 销毁');
+    const wasActive = this.bridgeStarted || this.vpnId.length > 0;
+    // 主动断开时 UI 已进入 stopping，会忽略该事件；连接中系统销毁则转为失败态。
+    if (wasActive) this.notify(false, 'VPN 通道已被系统终止', true);
     if (this.trafficRuntime !== null) {
       this.trafficRuntime.stop();
       this.trafficRuntime = null;
@@ -209,7 +218,11 @@ export default class HmVpnExtAbility extends VpnExtensionAbility {
     if (this.delaySubscriber !== null) return;
     try {
       const subscriber = commonEventManager.createSubscriberSync({
-        events: [VPN_DELAY_REQUEST_EVENT, VPN_CONNECTIONS_REQUEST_EVENT],
+        events: [
+          VPN_DELAY_REQUEST_EVENT,
+          VPN_CONNECTIONS_REQUEST_EVENT,
+          VPN_GROUPS_REQUEST_EVENT,
+        ],
         publisherBundleName: this.context.applicationInfo.name,
       });
       this.delaySubscriber = subscriber;
@@ -222,6 +235,10 @@ export default class HmVpnExtAbility extends VpnExtensionAbility {
           }
           if (data.event === VPN_CONNECTIONS_REQUEST_EVENT) {
             this.handleConnectionsRequest(data);
+            return;
+          }
+          if (data.event === VPN_GROUPS_REQUEST_EVENT) {
+            this.handleGroupsRequest(data);
             return;
           }
           void this.handleDelayRequest(data);
@@ -283,6 +300,28 @@ export default class HmVpnExtAbility extends VpnExtensionAbility {
     }
   }
 
+  private handleGroupsRequest(data: commonEventManager.CommonEventData): void {
+    const parameters = data.parameters ?? {};
+    const ticket = String(parameters['ticket'] ?? '');
+    if (ticket.length === 0) return;
+    try {
+      const results = kernelBridge().groups();
+      this.publishGroupsResult(ticket, results, '');
+    } catch (error) {
+      this.publishGroupsResult(ticket, '', describeError(error));
+    }
+  }
+
+  private publishGroupsResult(ticket: string, results: string, message: string): void {
+    const options: commonEventManager.CommonEventPublishData = {
+      bundleName: this.context.applicationInfo.name,
+      parameters: { ticket: ticket, results: results, message: message },
+    };
+    commonEventManager.publish(VPN_GROUPS_RESULT_EVENT, options, (error: BusinessError) => {
+      if (error) logWarn(`发送策略组快照事件失败：${error.message ?? 'unknown'}`);
+    });
+  }
+
   private publishConnectionsResult(ticket: string, results: string, message: string): void {
     const options: commonEventManager.CommonEventPublishData = {
       bundleName: this.context.applicationInfo.name,
@@ -303,10 +342,19 @@ export default class HmVpnExtAbility extends VpnExtensionAbility {
     });
   }
 
-  private publishStatus(established: boolean, message: string = ''): void {
+  private publishStatus(
+    established: boolean,
+    message: string = '',
+    terminated: boolean = false,
+  ): void {
     const options: commonEventManager.CommonEventPublishData = {
       bundleName: this.context.applicationInfo.name,
-      parameters: { established: established, message: message },
+      parameters: {
+        established: established,
+        message: message,
+        terminated: terminated,
+        'clashSession': this.session,
+      },
     };
     commonEventManager.publish(VPN_STATUS_EVENT, options, (error: BusinessError) => {
       if (error) logWarn(`发送 VPN 状态事件失败：${error.message ?? 'unknown'}`);
@@ -323,7 +371,11 @@ export default class HmVpnExtAbility extends VpnExtensionAbility {
     });
   }
 
-  private notify(established: boolean, message: string = ''): void {
-    this.publishStatus(established, message);
+  private notify(
+    established: boolean,
+    message: string = '',
+    terminated: boolean = false,
+  ): void {
+    this.publishStatus(established, message, terminated);
   }
 }

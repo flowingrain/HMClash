@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { parseClashConfig } from '../src/config';
-import { selectionGroups } from '../src/selection';
+import { normalizeSelections, selectionGroups } from '../src/selection';
+import { expandProxyProviders } from '../src/providers';
+import { withGlobalGroup } from '../src/mode';
 
 const CONFIG = `
 mode: rule
@@ -69,5 +71,51 @@ describe('selectionGroups', () => {
     expect(groups.some((group) => group.name === 'Auto')).toBe(false);
     const empty = parseClashConfig('proxy-groups:\n  - name: Empty\n    type: select\n    proxies: []\n');
     expect(selectionGroups(empty)).toEqual([]);
+  });
+
+  it('normalizes stale selections, persists fallback target and drops unknown groups', () => {
+    const config = parseClashConfig(CONFIG);
+    const normalized = normalizeSelections(config, {
+      PROXY: 'missing',
+      SUB: 'REJECT',
+      REMOVED: 'old-node',
+    });
+    expect(normalized.selections).toEqual({ PROXY: 'hk', SUB: 'REJECT' });
+    expect(normalized.changed).toBe(true);
+    expect(normalized.fallbacks).toEqual([
+      {
+        group: 'PROXY',
+        from: 'missing',
+        to: 'hk',
+        reason: '策略组 PROXY 的已保存选择不在当前成员中，已回退为 hk',
+      },
+    ]);
+    const stable = normalizeSelections(config, { PROXY: 'jp' });
+    expect(stable.selections).toEqual({ PROXY: 'jp' });
+    expect(stable.changed).toBe(false);
+    expect(stable.fallbacks).toEqual([]);
+  });
+
+  it('normalizes provider-expanded members and GLOBAL selections', () => {
+    const config = parseClashConfig(`
+proxy-providers:
+  p: {type: file, path: ./p.yaml}
+proxy-groups:
+  - name: PROXY
+    type: select
+    use: [p]
+    proxies: [DIRECT]
+`);
+    const expanded = expandProxyProviders(config, {
+      p: 'proxies:\n  - {name: node-a, type: ss, server: a.example.com, port: 8388}\n  - {name: node-b, type: ss, server: b.example.com, port: 8388}\n',
+    }).config;
+    const withGlobal = withGlobalGroup(expanded);
+    const normalized = normalizeSelections(withGlobal, {
+      PROXY: 'node-b',
+      GLOBAL: 'gone-node',
+    });
+    expect(normalized.selections.PROXY).toBe('node-b');
+    expect(normalized.selections.GLOBAL).toBe('PROXY');
+    expect(normalized.fallbacks.map((item) => item.group)).toEqual(['GLOBAL']);
   });
 });

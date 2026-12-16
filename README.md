@@ -7,7 +7,7 @@ HarmonyOS NEXT 上的 Clash（Mihomo）客户端，使用 ArkTS UI 与基于 Rus
 - Clash YAML、订阅链接及 `vless://` / `vmess://` / `trojan://` / `ss://` 分享链接导入
 - 订阅手动刷新与前台定时刷新
 - 规则 / 全局 / 直连模式切换
-- 策略组节点选择，选择按配置档案持久化
+- 策略组选择与观察：`select` 组可手动切换并持久化；`url-test` / `fallback` / `load-balance` 通过内核快照只读展示当前成员与健康状态
 - 节点延迟测速（未连接 VPN 时由 UI 进程离线探测，已连接时走 `:vpn` 内核）
 - VPN 虚拟网卡、TUN 转发、TUN 侧 TCP/UDP DNS 处理与域名嗅探
 - 连接记录、内核日志、连接诊断备注与流量统计（RDB 历史账本）
@@ -50,7 +50,7 @@ docs/                   架构、设计、版本与验收文档
 
 ## 已知限制
 
-- 节点选择只覆盖 `type: select` 策略组内直接声明的成员，`proxy-providers` 的 `use` / `include-all` 成员尚未展开；切换节点需要断开重连。
+- 节点选择覆盖 `type: select` 策略组（含展开后的 `proxy-providers` `use` / `include-all` 成员）；`url-test` / `fallback` / `load-balance` 只读观察，不可手动切换；切换节点需要断开重连。
 - 分享链接暂不支持 `hysteria2://`、`tuic://` 及带 `plugin` 的 `ss://`；订阅内容不支持这些格式时会跳过条目。
 - 测速是 HTTP 延迟/可用性探测，不是带宽测速。
 - 独立日志页与日志持久化、规则编辑/规则集/provider 管理、DNS/主题/语言/通知/启动行为设置尚未实现，不提供空入口；连接页可展开最近内核日志与连接备注。

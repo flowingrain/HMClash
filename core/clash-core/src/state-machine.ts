@@ -14,7 +14,8 @@ export type VpnEvent =
   | { readonly type: 'connected'; readonly at: number }
   | { readonly type: 'disconnect' }
   | { readonly type: 'disconnected' }
-  | { readonly type: 'failed'; readonly message: string };
+  | { readonly type: 'failed'; readonly message: string }
+  | { readonly type: 'channel_terminated'; readonly message?: string };
 
 export const INITIAL_VPN_STATE: VpnState = {
   phase: 'disconnected',
@@ -60,6 +61,15 @@ export function applyVpnEvent(state: VpnState, event: VpnEvent): VpnState {
       return {
         phase: 'failed',
         lastError: event.message,
+        startedAt: state.startedAt,
+        connectedAt: null,
+      };
+    case 'channel_terminated':
+      // 只有正在连接或已连接时系统终止才视为失效；主动断开中的 stopping 交由 disconnected 收敛。
+      if (state.phase !== 'connected' && state.phase !== 'preparing') return state;
+      return {
+        phase: 'failed',
+        lastError: event.message ?? '系统终止了 VPN 通道，请重新连接',
         startedAt: state.startedAt,
         connectedAt: null,
       };

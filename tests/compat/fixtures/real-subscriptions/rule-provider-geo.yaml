@@ -1,0 +1,41 @@
+mode: rule
+proxy-providers:
+  main:
+    type: http
+    url: https://provider-a.example.com/sub.yaml
+proxies:
+  - name: local-hk
+    type: ss
+    server: hk.example.com
+    port: 8388
+rule-providers:
+  ads:
+    type: http
+    behavior: classical
+    url: https://rules.example.com/ads.yaml
+    interval: 86400
+    path: ./ruleset/ads.yaml
+    proxy: DIRECT
+proxy-groups:
+  - name: Proxy
+    type: select
+    proxies: [local-hk, Auto, DIRECT]
+  - name: Auto
+    type: url-test
+    use: [main]
+    url: http://www.gstatic.com/generate_204
+    interval: 300
+  - name: Media
+    type: select
+    include-all: true
+    proxies: [Proxy]
+rules:
+  - RULE-SET,ads,REJECT
+  - GEOSITE,netflix,Media
+  - GEOIP,CN,DIRECT
+  - MATCH,Proxy
+dns:
+  enable: true
+  nameserver:
+    - https://dns.example.com/dns-query#DIRECT
+    - tls://dns.example.com:853#RULES

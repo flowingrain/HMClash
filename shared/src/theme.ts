@@ -10,6 +10,7 @@ export interface ToneColors {
 export interface ThemeColors {
   readonly primary: string;
   readonly primarySoft: string;
+  readonly primaryOutline: string;
   readonly onPrimary: string;
   readonly success: string;
   readonly successSoft: string;
@@ -37,7 +38,8 @@ export interface ThemeColors {
 
 export const COLORS: ThemeColors = {
   primary: '#2563EB',
-  primarySoft: '#EAF2FF',
+  primarySoft: '#DCE9FF',
+  primaryOutline: '#9DBBF5',
   onPrimary: '#FFFFFF',
   success: '#1E8E3E',
   successSoft: '#E7F5EC',

@@ -23,15 +23,17 @@ describe('navigation entries', () => {
       'connections',
       'traffic',
       'rules',
+      'logs',
       'settings',
     ]);
   });
 
-  it('includes traffic after its backend is ready and still excludes log page', () => {
+  it('includes traffic and logs after their backends are ready', () => {
     const ids = NAV_ENTRIES.map((entry) => entry.id as string);
     expect(ids).toContain('traffic');
-    expect(ids).not.toContain('logs');
+    expect(ids).toContain('logs');
     expect(navEntryLabel('traffic')).toBe('流量');
+    expect(navEntryLabel('logs')).toBe('日志');
   });
 
   it('labels known pages and falls back safely', () => {
@@ -55,9 +57,9 @@ describe('navigation entries', () => {
 
   it('splits primary bottom tabs from secondary pages', () => {
     expect(primaryNavEntries().map((entry) => entry.id)).toEqual(['home', 'proxies', 'profiles', 'settings']);
-    expect(secondaryNavEntries().map((entry) => entry.id)).toEqual(['connections', 'traffic', 'rules']);
+    expect(secondaryNavEntries().map((entry) => entry.id)).toEqual(['connections', 'traffic', 'rules', 'logs']);
     expect(PRIMARY_NAV_IDS.length).toBe(4);
-    expect(SECONDARY_NAV_IDS.length).toBe(3);
+    expect(SECONDARY_NAV_IDS.length).toBe(4);
     expect(isPrimaryNav('home')).toBe(true);
     expect(isPrimaryNav('settings')).toBe(true);
     expect(isPrimaryNav('connections')).toBe(false);
@@ -84,6 +86,7 @@ describe('SETTINGS_INFO', () => {
       'subscription-refresh',
       'node-selection',
       'delay-test',
+      'logs',
       'traffic-ledger',
     ]);
     for (const disabled of ['dns', 'theme', 'language', 'notification', 'ipv6', 'autostart']) {

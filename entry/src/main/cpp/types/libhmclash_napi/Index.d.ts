@@ -54,6 +54,8 @@ export interface QueryResult extends BridgeResult {
 }
 
 export const connections: () => QueryResult;
+/** 读取运行中策略组快照（只读观察）。 */
+export const groups: () => QueryResult;
 /** 增量采集连接流量：返回 cursor > afterCursor 的记录（JSON 字符串）。 */
 export const trafficCollect: (afterCursor?: number) => QueryResult;
 /** 设置 meow-rs 资源目录（GeoIP/GeoSite 等），须在加载配置前调用。 */

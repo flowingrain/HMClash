@@ -1,0 +1,48 @@
+mode: rule
+proxy-providers:
+  airport-a:
+    type: http
+    url: https://provider-a.example.com/sub.yaml
+    interval: 3600
+    path: ./providers/airport-a.yaml
+    filter: "^(HK|JP)-"
+  airport-b:
+    type: file
+    path: ./providers/airport-b.yaml
+proxies:
+  - name: inline-ss
+    type: ss
+    server: ss.example.com
+    port: 8388
+    cipher: aes-128-gcm
+    password: fixture-password
+proxy-groups:
+  - name: PROXY
+    type: select
+    use: [airport-a, airport-b]
+    proxies: [inline-ss, DIRECT]
+  - name: Auto
+    type: url-test
+    use: [airport-a]
+    url: http://www.gstatic.com/generate_204
+    interval: 300
+  - name: Fallback
+    type: fallback
+    use: [airport-b]
+    url: http://www.gstatic.com/generate_204
+    interval: 300
+rules:
+  - DOMAIN-SUFFIX,example.com,PROXY
+  - DOMAIN-KEYWORD,google,Auto
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - GEOSITE,youtube,PROXY
+  - GEOIP,CN,DIRECT
+  - MATCH,PROXY
+dns:
+  enable: true
+  listen: 127.0.0.1:1053
+  nameserver:
+    - https://dns.example.com/dns-query#DIRECT
+    - tls://dns.example.com:853#RULES
+  fallback:
+    - 1.1.1.1

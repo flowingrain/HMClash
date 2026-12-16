@@ -1,4 +1,4 @@
-import type { ClashProfile, SelectionGroup, SelectionOption } from '@hmclash/clash-core';
+import type { ClashProfile, SelectionGroup, SelectionOption, StrategyGroupView } from '@hmclash/clash-core';
 import {
   COLORS,
   FONT,
@@ -66,11 +66,15 @@ export struct HomePage {
   }
 
   private modeButtonBackground(active: boolean): string {
-    return active ? COLORS.primary : COLORS.primarySoft;
+    return active ? COLORS.primary : COLORS.card;
   }
 
   private modeButtonForeground(active: boolean): string {
     return active ? COLORS.onPrimary : COLORS.primary;
+  }
+
+  private modeButtonBorder(active: boolean): string {
+    return active ? COLORS.primary : COLORS.primaryOutline;
   }
 
   private switchColor(): string {
@@ -96,21 +100,77 @@ export struct HomePage {
     return null;
   }
 
-  private nodeSummary(): string {
-    const group = this.activeNodeGroup();
-    if (group === null) {
-      return this.state.nodeHint.length > 0 ? this.state.nodeHint : '暂无当前节点';
+  private primaryStrategyGroup(): StrategyGroupView | null {
+    if (this.state.mode === 'global') {
+      for (const group of this.state.strategyGroups) {
+        if (group.name === 'GLOBAL') return group;
+      }
+      return null;
     }
-    return `${group.name} · ${group.selected}`;
+    if (this.state.mode === 'direct') return null;
+    for (const group of this.state.strategyGroups) {
+      if (group.name === this.state.activeGroup) return group;
+    }
+    for (const group of this.state.strategyGroups) {
+      if (group.selectable) return group;
+    }
+    return this.state.strategyGroups.length > 0 ? this.state.strategyGroups[0] : null;
+  }
+
+  private nodeSummary(): string {
+    if (this.state.mode === 'direct') return '实际出口：DIRECT（直连模式）';
+    const group = this.primaryStrategyGroup();
+    if (group === null) {
+      return this.state.nodeHint.length > 0 ? this.state.nodeHint : '实际出口：暂无可用策略组';
+    }
+    const effective = group.effective;
+    if (effective.kind === 'unknown') {
+      return `实际出口：${effective.reason.length > 0 ? effective.reason : '待确认'}`;
+    }
+    if (effective.kind === 'multi') {
+      return `实际出口：${effective.outbound}（多出口）`;
+    }
+    return `实际出口：${effective.chain.join(' → ')}`;
+  }
+
+  private modeSummary(): string {
+    return `当前模式：${this.modeLabel(this.state.mode)}`;
+  }
+
+  private groupSummary(): string {
+    if (this.state.mode === 'direct') return '当前策略组：-（直连模式绕过策略组）';
+    const group = this.primaryStrategyGroup();
+    if (group === null) return '当前策略组：无';
+    return `当前策略组：${group.name}（${group.type}）`;
+  }
+
+  private selectionSummary(): string {
+    if (this.state.mode === 'direct') return '组内选择：-';
+    const group = this.primaryStrategyGroup();
+    if (group === null) return '组内选择：无';
+    if (group.selectable) return `组内选择：${group.selected.length > 0 ? group.selected : '未选择'}`;
+    if (group.type.toLowerCase() === 'load-balance') return '组内状态：按连接分配（多出口）';
+    if (!group.hasKernelState) return '组内状态：连接后由内核确认';
+    return `组内状态：${group.current.length > 0 ? group.current : '未知'}${group.delay > 0 ? ` · ${group.delay} ms` : ''}`;
   }
 
   private nodeSummaryDelay(): string {
+    const strategy = this.primaryStrategyGroup();
+    if (strategy !== null && !strategy.selectable) {
+      if (strategy.type.toLowerCase() === 'load-balance') return '多出口';
+      if (!strategy.hasKernelState) return '未连接';
+      return strategy.delay > 0 ? `${strategy.delay} ms` : (strategy.alive ? '可用' : '不可用');
+    }
     const option = this.selectedOption();
     if (option === null) return '';
     return formatOptionDelay(option.testable, this.state.testingDelays, this.state.delayOutcomes[option.name]);
   }
 
   private nodeSummaryDelayTone(): string {
+    const strategy = this.primaryStrategyGroup();
+    if (strategy !== null && !strategy.selectable && strategy.hasKernelState) {
+      return strategy.alive ? 'success' : 'danger';
+    }
     const option = this.selectedOption();
     if (option === null || !option.testable) return 'neutral';
     if (this.state.testingDelays) return 'primary';
@@ -171,8 +231,15 @@ export struct HomePage {
     return `${this.activeConnectionCount()} 活动 · ${this.closedConnectionCount()} 关闭`;
   }
 
+  private quickTileDetail(page: 'connections' | 'traffic' | 'rules' | 'logs'): string {
+    if (page === 'connections') return this.connectionSummary();
+    if (page === 'traffic') return '统计与历史';
+    if (page === 'rules') return `${this.state.rules.length} 条规则`;
+    return `${this.state.kernelLogs.length} 条最近日志`;
+  }
+
   @Builder
-  quickTile(glyph: string, title: string, detail: string, page: 'connections' | 'traffic' | 'rules') {
+  quickTile(glyph: string, title: string, page: 'connections' | 'traffic' | 'rules' | 'logs') {
     Column({ space: SPACING.xs }) {
       Text(glyph)
         .fontSize(20)
@@ -186,7 +253,7 @@ export struct HomePage {
         .fontWeight(FontWeight.Medium)
         .fontColor(COLORS.textPrimary)
         .width('100%')
-      Text(detail)
+      Text(this.quickTileDetail(page))
         .fontSize(FONT.xs)
         .fontColor(COLORS.textMuted)
         .width('100%')
@@ -257,6 +324,7 @@ export struct HomePage {
               .layoutWeight(1)
               .backgroundColor(this.modeButtonBackground(this.state.mode === 'rule'))
               .fontColor(this.modeButtonForeground(this.state.mode === 'rule'))
+              .border({ width: 1, color: this.modeButtonBorder(this.state.mode === 'rule') })
               .enabled(this.state.activeId !== null && !appStore().controlsBusy())
               .onClick(() => {
                 appStore().changeMode('rule');
@@ -268,6 +336,7 @@ export struct HomePage {
               .layoutWeight(1)
               .backgroundColor(this.modeButtonBackground(this.state.mode === 'global'))
               .fontColor(this.modeButtonForeground(this.state.mode === 'global'))
+              .border({ width: 1, color: this.modeButtonBorder(this.state.mode === 'global') })
               .enabled(this.state.activeId !== null && !appStore().controlsBusy())
               .onClick(() => {
                 appStore().changeMode('global');
@@ -279,6 +348,7 @@ export struct HomePage {
               .layoutWeight(1)
               .backgroundColor(this.modeButtonBackground(this.state.mode === 'direct'))
               .fontColor(this.modeButtonForeground(this.state.mode === 'direct'))
+              .border({ width: 1, color: this.modeButtonBorder(this.state.mode === 'direct') })
               .enabled(this.state.activeId !== null && !appStore().controlsBusy())
               .onClick(() => {
                 appStore().changeMode('direct');
@@ -333,19 +403,36 @@ export struct HomePage {
 
         // 快捷入口
         Row({ space: SPACING.sm }) {
-          this.quickTile(navEntryGlyph('connections'), '连接', this.connectionSummary(), 'connections')
-          this.quickTile(navEntryGlyph('traffic'), '流量', '统计与历史', 'traffic')
-          this.quickTile(navEntryGlyph('rules'), '规则', `${this.state.rules.length} 条规则`, 'rules')
+          this.quickTile(navEntryGlyph('connections'), '连接', 'connections')
+          this.quickTile(navEntryGlyph('traffic'), '流量', 'traffic')
+          this.quickTile(navEntryGlyph('rules'), '规则', 'rules')
+          this.quickTile(navEntryGlyph('logs'), '日志', 'logs')
         }.width('100%').alignItems(VerticalAlign.Top)
 
-        // 当前节点卡片
+        // 当前节点卡片（四层：模式 / 策略组 / 组内选择或状态 / 实际出口）
         Row({ space: SPACING.sm }) {
           Column({ space: 2 }) {
-            Text('当前节点').fontSize(FONT.xs).fontColor(COLORS.textMuted)
+            Text('当前连接摘要').fontSize(FONT.xs).fontColor(COLORS.textMuted)
+            Text(this.modeSummary())
+              .fontSize(FONT.sm)
+              .fontColor(COLORS.textSecondary)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text(this.groupSummary())
+              .fontSize(FONT.sm)
+              .fontColor(COLORS.textSecondary)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text(this.selectionSummary())
+              .fontSize(FONT.sm)
+              .fontColor(COLORS.textSecondary)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
             Text(this.nodeSummary())
               .fontSize(FONT.lg)
+              .fontWeight(FontWeight.Medium)
               .fontColor(COLORS.textBody)
-              .maxLines(1)
+              .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
           }.alignItems(HorizontalAlign.Start).layoutWeight(1)
           if (this.nodeSummaryDelay().length > 0) {

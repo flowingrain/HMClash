@@ -15,6 +15,7 @@ export default defineConfig({
   test: {
     include: [
       'core/**/test/**/*.test.ts',
+      'tests/**/*.test.ts',
       'features/**/test/**/*.test.ts',
       'storage/**/test/**/*.test.ts',
       'shared/**/test/**/*.test.ts',

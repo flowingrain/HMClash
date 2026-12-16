@@ -6,6 +6,25 @@ export interface GeodataSanitizeResult {
   readonly changed: boolean;
 }
 
+export interface GeodataAvailability {
+  readonly mmdb: boolean;
+  readonly geosite: boolean;
+}
+
+const GEOIP_TOKEN = /(?:^|[\s,(\['"])geoip(?=[\s,)\]]|$)/i;
+const GEOSITE_TOKEN = /(?:^|[\s,(\['"])geosite(?=[\s,)\]]|$)/i;
+
+function needsUnavailableData(rule: string, availability: GeodataAvailability): boolean {
+  if (!availability.mmdb && GEOIP_TOKEN.test(rule)) return true;
+  if (!availability.geosite && GEOSITE_TOKEN.test(rule)) return true;
+  return false;
+}
+
+/** 按规则类型判断是否需要缺失的数据库；默认两者都按缺失处理。 */
+function ruleAvailability(availability?: GeodataAvailability): GeodataAvailability {
+  return availability ?? { mmdb: false, geosite: false };
+}
+
 /** GEOIP/GEOSITE 作为规则类型或逻辑子规则出现时，内核需要 Country.mmdb / geosite.dat。 */
 const GEO_RULE_TOKEN = /(?:^|[\s,(\['"])geo(?:ip|site)(?=[\s,)\]]|$)/i;
 
@@ -60,7 +79,11 @@ export function applyGeodataMmdbPath(content: string, mmdbPath: string): string 
  * 从 rules/sub-rules 列表里移除 GEOIP/GEOSITE 规则，避免内核因数据库不存在拒绝加载整份配置。
  * 若规则列表因此为空，补回 `MATCH,PROXY` 作为兜底。
  */
-export function stripUnavailableGeodataRules(content: string): GeodataSanitizeResult {
+export function stripUnavailableGeodataRules(
+  content: string,
+  availability?: GeodataAvailability,
+): GeodataSanitizeResult {
+  const available = ruleAvailability(availability);
   const lines = content.split(/\r?\n/);
   const output: string[] = [];
   let section: '' | 'rules' | 'sub-rules' = '';
@@ -86,9 +109,10 @@ export function stripUnavailableGeodataRules(content: string): GeodataSanitizeRe
       output.push(line);
       continue;
     }
-    if (/^rules:\s*\[/.test(trimmed) && GEO_RULE_TOKEN.test(trimmed)) {
+    if (/^rules:\s*\[/.test(trimmed) && needsUnavailableData(trimmed, available)) {
       section = '';
-      removed += 1;
+      const removedInline = Math.max(1, (trimmed.match(GEO_RULE_TOKEN) ?? []).length);
+      removed += removedInline;
       output.push('rules:');
       rulesHeaderIndex = output.length - 1;
       output.push('  - MATCH,PROXY');
@@ -108,7 +132,7 @@ export function stripUnavailableGeodataRules(content: string): GeodataSanitizeRe
     if (section !== '' && indent > sectionIndent) {
       const rule = isRuleItem(line);
       const isComment = rule !== null && rule.trim().startsWith('#');
-      if (rule !== null && !isComment && GEO_RULE_TOKEN.test(rule)) {
+      if (rule !== null && !isComment && needsUnavailableData(rule, available)) {
         removed += 1;
         continue;
       }

@@ -33,6 +33,12 @@
         "description": "$string:vpn_desc",
         "label": "$string:vpn_label",
         "type": "vpn"
+      },
+      {
+        "name": "HmWorkSchedulerAbility",
+        "srcEntry": "./ets/work/WorkSchedulerAbility.ets",
+        "type": "workScheduler",
+        "exported": false
       }
     ],
     "requestPermissions": [

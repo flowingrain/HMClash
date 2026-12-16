@@ -12,6 +12,7 @@ import {
   type ClashProfile,
   type ProxyGroup,
   type ProxyNode,
+  type ProxyProviderDefinition,
   type ClashRule,
 } from './types';
 
@@ -64,17 +65,50 @@ function parseProxyNode(value: unknown, index: number): ProxyNode {
 function parseProxyGroup(value: unknown, index: number): ProxyGroup {
   const raw = asRecord(value);
   const name = asString(raw['name']) || `GROUP-${index + 1}`;
+  const use = asArray(raw['use']).map((item) => asString(item)).filter((item) => item.length > 0);
+  const hasUse = Object.prototype.hasOwnProperty.call(raw, 'use');
+  const includeAllRaw = raw['include-all'];
+  const includeAll = includeAllRaw === true;
   const group: ProxyGroup = {
     name,
     type: asString(raw['type']) || 'select',
     proxies: asArray(raw['proxies']).map((item) => asString(item)).filter((item) => item.length > 0),
     raw,
   };
+  if (hasUse) (group as { use?: readonly string[] }).use = use;
+  if (includeAll) (group as { includeAll?: boolean }).includeAll = true;
   const url = asString(raw['url']);
   if (url.length > 0) (group as { url?: string }).url = url;
   const interval = asNumber(raw['interval']);
   if (interval > 0) (group as { interval?: number }).interval = interval;
   return group;
+}
+
+function parseProxyProvider(
+  name: string,
+  value: unknown,
+): ProxyProviderDefinition {
+  const raw = asRecord(value);
+  const provider: ProxyProviderDefinition = {
+    name,
+    type: asString(raw['type']).toLowerCase() || 'http',
+    raw,
+  };
+  const url = asString(raw['url']);
+  if (url.length > 0) (provider as { url?: string }).url = url;
+  const path = asString(raw['path']);
+  if (path.length > 0) (provider as { path?: string }).path = path;
+  const interval = asNumber(raw['interval']);
+  if (interval > 0) (provider as { interval?: number }).interval = interval;
+  const proxy = asString(raw['proxy']);
+  if (proxy.length > 0) (provider as { proxy?: string }).proxy = proxy;
+  const filter = asString(raw['filter']);
+  if (filter.length > 0) (provider as { filter?: string }).filter = filter;
+  const excludeFilter = asString(raw['exclude-filter']);
+  if (excludeFilter.length > 0) {
+    (provider as { excludeFilter?: string }).excludeFilter = excludeFilter;
+  }
+  return provider;
 }
 
 export function parseRule(raw: string): ClashRule | null {
@@ -101,11 +135,15 @@ export function parseClashConfig(content: string): ClashConfig {
   try {
     raw = asRecord(parseYaml(normalized));
   } catch {
-    return { mode: DEFAULT_MODE, proxies: [], proxyGroups: [], rules: [], raw: {} };
+    return { mode: DEFAULT_MODE, proxies: [], proxyGroups: [], proxyProviders: [], rules: [], raw: {} };
   }
 
   const proxies = asArray(raw['proxies']).map(parseProxyNode);
   const proxyGroups = asArray(raw['proxy-groups']).map(parseProxyGroup);
+  const providerRecord = asRecord(raw['proxy-providers']);
+  const proxyProviders = Object.keys(providerRecord).map((name) =>
+    parseProxyProvider(name, providerRecord[name]),
+  );
   const rules = asArray(raw['rules'])
     .map((item) => parseRule(asString(item)))
     .filter((item): item is ClashRule => item !== null);
@@ -114,6 +152,7 @@ export function parseClashConfig(content: string): ClashConfig {
     mode: parseMode(raw['mode']),
     proxies,
     proxyGroups,
+    proxyProviders,
     rules,
     raw,
   };

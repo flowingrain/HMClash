@@ -11,6 +11,10 @@ import type { SettingsInfoItem } from '@hmclash/shared';
 import { appStore, type AppSnapshot } from './app-store';
 import { StatusBadge } from './StatusBadge';
 import { trafficService } from './traffic-service';
+import {
+  getSubscriptionScheduleStatus,
+  loadSubscriptionScheduleStatus,
+} from './subscription-scheduler';
 
 @Component
 export struct SettingsPage {
@@ -21,14 +25,22 @@ export struct SettingsPage {
   @State settingsError: boolean = false;
   @State pendingClear: boolean = false;
   @State clearing: boolean = false;
+  @State dnsText: string = '';
+  @State scheduleStatus: string = getSubscriptionScheduleStatus();
 
   private listener: (snapshot: AppSnapshot) => void = (snapshot: AppSnapshot): void => {
     this.state = snapshot;
+    this.scheduleStatus = getSubscriptionScheduleStatus();
   };
 
   aboutToAppear(): void {
     appStore().subscribe(this.listener);
     void this.loadRetention();
+    void this.refreshScheduleStatus();
+  }
+
+  private async refreshScheduleStatus(): Promise<void> {
+    this.scheduleStatus = await loadSubscriptionScheduleStatus();
   }
 
   aboutToDisappear(): void {
@@ -214,6 +226,80 @@ export struct SettingsPage {
             Text(this.settingsMessage)
               .fontSize(FONT.sm)
               .fontColor(this.settingsError ? COLORS.danger : COLORS.success)
+              .width('100%')
+          }
+        }
+        .width('100%')
+        .padding(SPACING.lg)
+        .borderRadius(RADIUS.md)
+        .backgroundColor(COLORS.card)
+        .border({ width: 1, color: COLORS.border })
+
+        this.sectionTitle('网络设置（真实下发内核）')
+        Column({ space: SPACING.sm }) {
+          Text(`IPv6：${this.state.networkSettings.ipv6 === null ? '沿用订阅' : this.state.networkSettings.ipv6 ? '开启' : '关闭'}`)
+            .fontSize(FONT.base)
+            .fontColor(COLORS.textPrimary)
+            .width('100%')
+          Row({ space: SPACING.sm }) {
+            Button('沿用订阅')
+              .fontSize(FONT.sm)
+              .height(34)
+              .borderRadius(RADIUS.sm)
+              .backgroundColor(this.state.networkSettings.ipv6 === null ? COLORS.primary : COLORS.primarySoft)
+              .fontColor(this.state.networkSettings.ipv6 === null ? COLORS.onPrimary : COLORS.primary)
+              .onClick(() => {
+                void appStore().saveNetworkSettings(null, this.dnsText.length > 0 ? this.dnsText : this.state.networkSettings.customDns);
+              })
+            Button('开启 IPv6')
+              .fontSize(FONT.sm)
+              .height(34)
+              .borderRadius(RADIUS.sm)
+              .backgroundColor(this.state.networkSettings.ipv6 === true ? COLORS.primary : COLORS.primarySoft)
+              .fontColor(this.state.networkSettings.ipv6 === true ? COLORS.onPrimary : COLORS.primary)
+              .onClick(() => {
+                void appStore().saveNetworkSettings(true, this.dnsText.length > 0 ? this.dnsText : this.state.networkSettings.customDns);
+              })
+            Button('关闭 IPv6')
+              .fontSize(FONT.sm)
+              .height(34)
+              .borderRadius(RADIUS.sm)
+              .backgroundColor(this.state.networkSettings.ipv6 === false ? COLORS.primary : COLORS.primarySoft)
+              .fontColor(this.state.networkSettings.ipv6 === false ? COLORS.onPrimary : COLORS.primary)
+              .onClick(() => {
+                void appStore().saveNetworkSettings(false, this.dnsText.length > 0 ? this.dnsText : this.state.networkSettings.customDns);
+              })
+          }.width('100%')
+          Text('默认策略：订阅未提供规则时，国内目标直连、国外目标代理，DNS 由 HMClash 自动管理；自定义 DNS 为高级覆盖。')
+            .fontSize(FONT.xs)
+            .fontColor(COLORS.textFaint)
+            .width('100%')
+          TextInput({ placeholder: '高级：自定义 DNS（逗号分隔；留空使用自动默认 DNS）', text: this.dnsText })
+            .width('100%')
+            .height(44)
+            .fontSize(FONT.base)
+            .borderRadius(RADIUS.sm)
+            .backgroundColor(COLORS.card)
+            .onChange((value: string) => {
+              this.dnsText = value;
+            })
+          Button('应用自定义 DNS 并重连生效')
+            .fontSize(FONT.sm)
+            .height(36)
+            .borderRadius(RADIUS.sm)
+            .backgroundColor(COLORS.primarySoft)
+            .fontColor(COLORS.primary)
+            .onClick(() => {
+              void appStore().saveNetworkSettings(this.state.networkSettings.ipv6, this.dnsText);
+            })
+          Text(`订阅刷新调度：${this.scheduleStatus}（前台定时/恢复检查 + WorkScheduler 持久化后台任务；调度由系统决定，不保证精确六小时执行）`)
+            .fontSize(FONT.xs)
+            .fontColor(COLORS.textMuted)
+            .width('100%')
+          if (this.state.message.length > 0) {
+            Text(this.state.message)
+              .fontSize(FONT.sm)
+              .fontColor(this.state.messageIsError ? COLORS.danger : COLORS.success)
               .width('100%')
           }
         }

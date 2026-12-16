@@ -15,6 +15,7 @@ import type { NavEntry, NavPageId } from '@hmclash/shared';
 import { appStore, type AppSnapshot } from './app-store';
 import { ConnectionsPage } from './ConnectionsPage';
 import { HomePage } from './HomePage';
+import { LogsPage } from './LogsPage';
 import { ProfilesPage } from './ProfilesPage';
 import { ProxyPage } from './ProxyPage';
 import { RulesPage } from './RulesPage';
@@ -52,7 +53,7 @@ export struct AppShell {
   }
 
   private allSidebarEntries(): NavEntry[] {
-    const ids: NavPageId[] = ['home', 'proxies', 'profiles', 'settings', 'connections', 'traffic', 'rules'];
+    const ids: NavPageId[] = ['home', 'proxies', 'profiles', 'settings', 'connections', 'traffic', 'rules', 'logs'];
     return navEntriesByIds(ids);
   }
 
@@ -144,6 +145,8 @@ export struct AppShell {
           TrafficPage()
         } else if (this.state.currentPage === 'rules') {
           RulesPage()
+        } else if (this.state.currentPage === 'logs') {
+          LogsPage()
         } else {
           SettingsPage()
         }

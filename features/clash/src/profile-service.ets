@@ -2,15 +2,33 @@ import {
   EMPTY_CONFIG,
   applyGeodataMmdbPath,
   convertShareLinksToClashYaml,
+  expandProxyProviders,
   isShareLinkSubscription,
   normalizeMihomoDnsConfig,
+  parseClashConfig,
+  parseProviderPayload,
+  globalModeIssue,
+  normalizeSelections,
   stripUnavailableGeodataRules,
+  withGlobalGroup,
+  createRefreshReport,
+  setRefreshStage,
+  applyNetworkSettings,
+  applyDefaultNetworkPolicy,
+  validateGroupGraph,
+  describeGroupGraphIssue,
+  parseRuleProviders,
+  ruleProviderStatuses,
+  validateRuleProviderPayload,
   loadSubscription,
   newProfile,
-  parseClashConfig,
   type ClashConfig,
   type ClashMode,
   type ClashProfile,
+  type NetworkSettings,
+  type ProxyProviderDefinition,
+  type RefreshReport,
+  type RuleProviderInfo,
   type SubscriptionFetcher,
 } from '@hmclash/clash-core';
 import { sortNewestFirst, type ProfileStorePort } from '@hmclash/storage';
@@ -26,6 +44,12 @@ export interface ProfileServiceOptions {
   readonly fetcher?: SubscriptionFetcher;
   /** 本机可用的 Country.mmdb 绝对路径；为空时按数据库缺失降级规则。 */
   readonly geodataMmdbPath?: string;
+  /** 本机 geosite.dat 是否可用；与 mmdb 分开决定跳过 GEOIP/GEOSITE 规则。 */
+  readonly geositeAvailable?: boolean;
+  /** file 类型 proxy-provider 的读取实现（ArkTS 文件系统）；未注入时不支持 file provider。 */
+  readonly readFileText?: (path: string) => Promise<string>;
+  /** DNS / IPv6 设置来源；未注入时沿用订阅原配置。 */
+  readonly networkSettings?: () => Promise<NetworkSettings>;
 }
 
 /** 配置档案服务：负责导入、激活、刷新与解析，不触碰文件系统。 */
@@ -33,14 +57,24 @@ export class ProfileService {
   private readonly store: ProfileStorePort;
   private readonly fetcher: SubscriptionFetcher;
   private readonly geodataMmdbPath: string;
+  private readonly geositeAvailable: boolean;
+  private readonly readFileText: ((path: string) => Promise<string>) | null;
+  private readonly networkSettings: (() => Promise<NetworkSettings>) | null;
   private profiles: ClashProfile[] = [];
   private activeId: string | null = null;
   private importWarning = '';
+  private providerWarnings: string[] = [];
+  private selectionWarnings: string[] = [];
+  private lastRefreshReport: RefreshReport | null = null;
+  private ruleProviderFailures: Record<string, string> = {};
 
   constructor(store: ProfileStorePort, options: ProfileServiceOptions = {}) {
     this.store = store;
     this.fetcher = options.fetcher ?? new HttpSubscriptionFetcher();
     this.geodataMmdbPath = options.geodataMmdbPath ?? '';
+    this.geositeAvailable = options.geositeAvailable === true;
+    this.readFileText = options.readFileText ?? null;
+    this.networkSettings = options.networkSettings ?? null;
   }
 
   async load(): Promise<void> {
@@ -61,6 +95,154 @@ export class ProfileService {
     return this.importWarning;
   }
 
+  /** 最近一次 provider 获取失败（已回退旧缓存或暂缺）的提示。 */
+  getProviderWarnings(): string[] {
+    return this.providerWarnings.slice();
+  }
+
+  getSelectionWarnings(): string[] {
+    return this.selectionWarnings.slice();
+  }
+
+  getLastRefreshReport(): RefreshReport | null {
+    return this.lastRefreshReport;
+  }
+
+  /** 在真正连接/重连加载后更新内核加载与实际生效两态。 */
+  markRefreshKernelResult(
+    profileId: string,
+    loaded: boolean,
+    effective: boolean,
+    detail: string,
+  ): void {
+    if (this.lastRefreshReport === null || this.lastRefreshReport.profileId !== profileId) return;
+    let report = this.lastRefreshReport;
+    report = setRefreshStage(
+      report,
+      'kernelLoad',
+      loaded ? 'success' : 'failed',
+      loaded ? detail : detail,
+      { requiresReconnect: !loaded },
+    );
+    report = setRefreshStage(
+      report,
+      'effective',
+      effective ? 'success' : loaded ? 'pending' : 'failed',
+      detail,
+    );
+    this.lastRefreshReport = report;
+  }
+
+  /** 当前激活配置的 rule-provider 状态列表（只读，不编辑本地规则）。 */
+  async activeRuleProviders(): Promise<RuleProviderInfo[]> {
+    if (this.activeId === null) return [];
+    const profile = await this.store.get(this.activeId);
+    if (profile === null) return [];
+    const content = this.normalizeContent(profile.content) ?? profile.content;
+    const defs = parseRuleProviders(content);
+    return ruleProviderStatuses(defs, profile.providerCache ?? {}, this.ruleProviderFailures);
+  }
+
+  /** 手动更新单个 rule-provider：获取并校验后仅写入应用侧缓存，不改写订阅本体。 */
+  async refreshRuleProvider(profileId: string, providerName: string): Promise<RuleProviderInfo> {
+    const profile = await this.store.get(profileId);
+    if (profile === null) throw new Error('配置档案不存在');
+    const content = this.normalizeContent(profile.content) ?? profile.content;
+    const defs = parseRuleProviders(content);
+    let definition: RuleProviderInfo | null = null;
+    for (const status of ruleProviderStatuses(defs, profile.providerCache ?? {}, this.ruleProviderFailures)) {
+      if (status.name === providerName) definition = status;
+    }
+    if (definition === null) throw new Error(`未找到 rule-provider：${providerName}`);
+    try {
+      let payload = '';
+      if (definition.type === 'file') {
+        const path = definition.path ?? '';
+        if (path.length === 0) throw new Error('缺少 path');
+        if (this.readFileText === null) throw new Error('file 读取未接线');
+        payload = await this.readFileText(path);
+      } else {
+        const url = definition.url ?? '';
+        if (url.length === 0) throw new Error('缺少 url');
+        payload = await loadSubscription(url, this.fetcher);
+      }
+      validateRuleProviderPayload(payload);
+      const providerCache: Record<string, string> = {};
+      const previous = profile.providerCache ?? {};
+      for (const key of Object.keys(previous)) providerCache[key] = previous[key];
+      providerCache[`rule:${providerName}`] = payload;
+      const failures: Record<string, string> = {};
+      for (const key of Object.keys(this.ruleProviderFailures)) {
+        if (key !== providerName) failures[key] = this.ruleProviderFailures[key];
+      }
+      this.ruleProviderFailures = failures;
+      const updated: ClashProfile = {
+        id: profile.id, name: profile.name, source: profile.source, content: profile.content,
+        createdAt: profile.createdAt, url: profile.url, updatedAt: profile.updatedAt,
+        mode: profile.mode, providerCache,
+      };
+      await this.store.add(updated);
+      await this.load();
+      return {
+        name: definition.name,
+        type: definition.type,
+        behavior: definition.behavior,
+        format: definition.format,
+        url: definition.url,
+        path: definition.path,
+        interval: definition.interval,
+        proxy: definition.proxy,
+        state: 'updated',
+        detail: `已更新，内容 ${payload.length} 字符`,
+      };
+    } catch (error) {
+      const message = describeError(error);
+      this.ruleProviderFailures[providerName] = message;
+      throw new Error(`更新规则集失败：${message}`);
+    }
+  }
+
+  private async fetchProviderPayload(provider: ProxyProviderDefinition): Promise<string> {
+    if (provider.type === 'file') {
+      const path = provider.path ?? '';
+      if (path.length === 0) throw new Error(`provider ${provider.name} 缺少 path`);
+      if (this.readFileText === null) throw new Error(`provider ${provider.name} 的 file 读取未接线`);
+      return this.readFileText(path);
+    }
+    const url = provider.url ?? '';
+    if (url.length === 0) throw new Error(`provider ${provider.name} 缺少 url`);
+    return loadSubscription(url, this.fetcher);
+  }
+
+  /**
+   * 获取所有 provider 的节点内容；单个失败时保留旧缓存并记录警告，
+   * 没有旧缓存则留空等待后续更新，不阻断配置本身的导入/刷新。
+   */
+  private async resolveProviderCache(
+    config: ClashConfig,
+    previous?: Record<string, string>,
+  ): Promise<Record<string, string>> {
+    this.providerWarnings = [];
+    const cache: Record<string, string> = {};
+    const providers = config.proxyProviders ?? [];
+    for (const provider of providers) {
+      try {
+        const payload = await this.fetchProviderPayload(provider);
+        if (parseProviderPayload(payload).length === 0) {
+          throw new Error('provider 未解析出节点');
+        }
+        cache[provider.name] = payload;
+      } catch (error) {
+        const old = previous === undefined ? undefined : previous[provider.name];
+        if (old !== undefined) cache[provider.name] = old;
+        const message = `provider ${provider.name} 更新失败：${describeError(error)}${old !== undefined ? '（已保留旧节点）' : ''}`;
+        this.providerWarnings.push(message);
+        logWarn(message);
+      }
+    }
+    return cache;
+  }
+
   /** 把订阅或手动输入内容规整为可存储的 Clash YAML；格式不支持时抛错。 */
   private prepareContent(content: string): string {
     this.importWarning = '';
@@ -77,10 +259,12 @@ export class ProfileService {
       logInfo(`已把 ${converted.parsed} 条分享链接转换为 Clash 配置`);
       prepared = converted.yaml;
     }
-    if (this.geodataMmdbPath.length > 0) return prepared;
-    const sanitized = stripUnavailableGeodataRules(prepared);
+    const sanitized = stripUnavailableGeodataRules(prepared, {
+      mmdb: this.geodataMmdbPath.length > 0,
+      geosite: this.geositeAvailable,
+    });
     if (sanitized.removed > 0) {
-      const warning = `已跳过 ${sanitized.removed} 条依赖 GeoIP/GeoSite 数据库的规则（本机未内置数据库）`;
+      const warning = `已跳过 ${sanitized.removed} 条依赖缺失 GeoIP/GeoSite 数据库的规则`;
       this.importWarning = this.importWarning.length > 0
         ? `${this.importWarning}；${warning}`
         : warning;
@@ -91,7 +275,19 @@ export class ProfileService {
 
   async importText(name: string, source: string, content: string): Promise<ClashProfile> {
     const stored = this.prepareContent(content);
-    const profile = newProfile(name, source, stored);
+    const base = newProfile(name, source, stored);
+    const providerCache = await this.resolveProviderCache(parseClashConfig(stored));
+    const profile: ClashProfile = {
+      id: base.id,
+      name: base.name,
+      source: base.source,
+      content: base.content,
+      createdAt: base.createdAt,
+      url: base.url,
+      updatedAt: base.updatedAt,
+      mode: base.mode,
+      providerCache,
+    };
     await this.store.add(profile);
     await this.load();
     logInfo(`导入配置：${name}`);
@@ -103,7 +299,19 @@ export class ProfileService {
     const trimmed = url.trim();
     const content = await loadSubscription(trimmed, this.fetcher);
     const stored = this.prepareContent(content);
-    const profile = newProfile(name, 'url', stored, trimmed);
+    const base = newProfile(name, 'url', stored, trimmed);
+    const providerCache = await this.resolveProviderCache(parseClashConfig(stored));
+    const profile: ClashProfile = {
+      id: base.id,
+      name: base.name,
+      source: base.source,
+      content: base.content,
+      createdAt: base.createdAt,
+      url: base.url,
+      updatedAt: base.updatedAt,
+      mode: base.mode,
+      providerCache,
+    };
     await this.store.add(profile);
     await this.load();
     logInfo(`导入配置：${name}`);
@@ -116,24 +324,44 @@ export class ProfileService {
    */
   async refresh(id: string): Promise<ClashProfile> {
     const profile = await this.store.get(id);
-    if (profile === null) throw new Error('配置档案不存在');
+    this.lastRefreshReport = createRefreshReport(id, Date.now());
+    if (profile === null) {
+      this.lastRefreshReport = setRefreshStage(this.lastRefreshReport, 'fetch', 'failed', '配置档案不存在');
+      throw new Error('配置档案不存在');
+    }
     const url = profile.url;
     if (url === undefined || url.length === 0) {
+      this.lastRefreshReport = setRefreshStage(this.lastRefreshReport, 'fetch', 'failed', '未保存订阅链接');
       throw new Error('该配置未保存订阅链接，无法刷新');
     }
     let content = '';
     let stored = '';
     try {
       content = await loadSubscription(url, this.fetcher);
+      this.lastRefreshReport = setRefreshStage(this.lastRefreshReport, 'fetch', 'success', '');
       stored = this.prepareContent(content);
       const parsed = parseClashConfig(stored);
+      this.lastRefreshReport = setRefreshStage(this.lastRefreshReport, 'parse', 'success', '');
       if (parsed.proxies.length === 0 && parsed.proxyGroups.length === 0) {
         throw new Error('订阅内容未解析出节点或策略组，已保留原配置');
       }
+      this.lastRefreshReport = setRefreshStage(this.lastRefreshReport, 'validate', 'success', '');
     } catch (error) {
-      logWarn(`刷新订阅失败（${profile.name}）：${describeError(error)}`);
-      throw new Error(describeError(error));
+      const message = describeError(error);
+      const fetchDone = this.lastRefreshReport.stages[0].status === 'success';
+      const parseDone = this.lastRefreshReport.stages[1].status === 'success';
+      if (!fetchDone) {
+        this.lastRefreshReport = setRefreshStage(this.lastRefreshReport, 'fetch', 'failed', message);
+      } else if (!parseDone) {
+        this.lastRefreshReport = setRefreshStage(this.lastRefreshReport, 'parse', 'failed', message);
+      } else {
+        this.lastRefreshReport = setRefreshStage(this.lastRefreshReport, 'validate', 'failed', message);
+      }
+      logWarn(`刷新订阅失败（${profile.name}）：${message}`);
+      throw new Error(message);
     }
+    const parsed = parseClashConfig(stored);
+    const providerCache = await this.resolveProviderCache(parsed, profile.providerCache);
     const updated: ClashProfile = {
       id: profile.id,
       name: profile.name,
@@ -143,8 +371,21 @@ export class ProfileService {
       url: url,
       updatedAt: Date.now(),
       mode: profile.mode,
+      providerCache,
     };
     await this.store.add(updated);
+    this.lastRefreshReport = setRefreshStage(this.lastRefreshReport, 'kernelLoad', 'pending', '', {
+      persisted: true,
+      requiresReconnect: true,
+    });
+    this.lastRefreshReport = setRefreshStage(this.lastRefreshReport, 'effective', 'pending', '');
+    this.lastRefreshReport = {
+      profileId: this.lastRefreshReport.profileId,
+      updatedAt: Date.now(),
+      stages: this.lastRefreshReport.stages,
+      requiresReconnect: this.lastRefreshReport.requiresReconnect,
+      persisted: this.lastRefreshReport.persisted,
+    };
     await this.load();
     logInfo(`刷新配置：${profile.name}`);
     return updated;
@@ -207,16 +448,28 @@ export class ProfileService {
       url: profile.url,
       updatedAt: profile.updatedAt,
       mode: mode,
+      providerCache: profile.providerCache,
     };
     await this.store.add(updated);
     await this.load();
     logInfo(`切换连接方式：${mode}`);
   }
 
-  /** 读取当前激活配置保存的策略组节点选择。 */
+  /** 读取激活配置保存的策略组节点选择，并按当前配置/provider 成员归一失效值。 */
   async activeSelections(): Promise<Record<string, string>> {
+    this.selectionWarnings = [];
     if (this.activeId === null) return {};
-    return this.store.getSelections(this.activeId);
+    const raw = await this.store.getSelections(this.activeId);
+    const config = await this.activeConfig();
+    const normalized = normalizeSelections(config, raw);
+    if (normalized.changed) {
+      for (const fallback of normalized.fallbacks) {
+        await this.store.setSelection(this.activeId, fallback.group, fallback.to);
+        this.selectionWarnings.push(fallback.reason);
+        logWarn(fallback.reason);
+      }
+    }
+    return normalized.selections;
   }
 
   /** 保存当前激活配置中某个策略组的节点选择。 */
@@ -233,10 +486,62 @@ export class ProfileService {
     const content = this.normalizeContent(profile.content);
     if (content === null) return EMPTY_CONFIG;
     try {
-      return parseClashConfig(content);
+      const parsed = parseClashConfig(content);
+      return withGlobalGroup(expandProxyProviders(parsed, profile.providerCache ?? {}).config);
     } catch (error) {
       logWarn(`解析配置失败：${describeError(error)}`);
       return EMPTY_CONFIG;
+    }
+  }
+
+  /** 校验当前激活配置的策略组图（重复组名、悬空成员、循环引用）；合法返回空串。 */
+  async configIssue(): Promise<string> {
+    const config = await this.activeConfig();
+    return describeGroupGraphIssue(validateGroupGraph(config));
+  }
+
+  /** 校验当前配置在指定连接方式下是否可连接；返回错误文案或空串。 */
+  async modeIssue(mode: ClashMode): Promise<string> {
+    const config = await this.activeConfig();
+    const selections = await this.activeSelections();
+    const issue = globalModeIssue(config, mode, selections);
+    return issue === null ? '' : issue;
+  }
+
+  /** 单独更新指定配置档案的某个 provider；失败保留旧缓存并返回警告。 */
+  async refreshProvider(profileId: string, providerName: string): Promise<ClashProfile | null> {
+    const profile = await this.store.get(profileId);
+    if (profile === null) throw new Error('配置档案不存在');
+    const parsed = parseClashConfig(this.prepareContent(profile.content));
+    const provider = (parsed.proxyProviders ?? []).find((item) => item.name === providerName);
+    if (provider === undefined) throw new Error(`未找到 provider：${providerName}`);
+    const previous = profile.providerCache ?? {};
+    try {
+      const payload = await this.fetchProviderPayload(provider);
+      if (parseProviderPayload(payload).length === 0) throw new Error('provider 未解析出节点');
+      const providerCache: Record<string, string> = {};
+      for (const key of Object.keys(previous)) providerCache[key] = previous[key];
+      providerCache[providerName] = payload;
+      const updated: ClashProfile = {
+        id: profile.id,
+        name: profile.name,
+        source: profile.source,
+        content: profile.content,
+        createdAt: profile.createdAt,
+        url: profile.url,
+        updatedAt: profile.updatedAt,
+        mode: profile.mode,
+        providerCache,
+      };
+      await this.store.add(updated);
+      await this.load();
+      this.providerWarnings = [];
+      return updated;
+    } catch (error) {
+      const message = `provider ${providerName} 更新失败：${describeError(error)}（已保留旧节点）`;
+      this.providerWarnings = [message];
+      logWarn(message);
+      return null;
     }
   }
 
@@ -250,6 +555,14 @@ export class ProfileService {
     if (this.geodataMmdbPath.length > 0) {
       resolved = applyGeodataMmdbPath(resolved, this.geodataMmdbPath);
     }
+    if (this.networkSettings !== null) {
+      const settings = await this.networkSettings();
+      resolved = applyNetworkSettings(resolved, settings);
+      resolved = applyDefaultNetworkPolicy(resolved, settings, {
+        mmdb: this.geodataMmdbPath.length > 0,
+        geosite: this.geositeAvailable,
+      });
+    }
     return normalizeMihomoDnsConfig(resolved);
   }
 
@@ -261,9 +574,11 @@ export class ProfileService {
       if (converted === null) return null;
       result = converted.yaml;
     }
-    // 旧档案可能在数据库缺失时保存了地理规则；仅在数据库不可用时降级跳过。
-    if (this.geodataMmdbPath.length > 0) return result;
-    return stripUnavailableGeodataRules(result).content;
+    // 旧档案可能在数据库缺失时保存了地理规则；仅在对应数据库不可用时降级跳过。
+    return stripUnavailableGeodataRules(result, {
+      mmdb: this.geodataMmdbPath.length > 0,
+      geosite: this.geositeAvailable,
+    }).content;
   }
 }
 

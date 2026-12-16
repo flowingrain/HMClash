@@ -4,8 +4,8 @@ import type { SemanticTone, ToneColors } from '@hmclash/shared';
 /** 统一的状态胶囊/徽标：前景与底色来自语义色体系。 */
 @Component
 export struct StatusBadge {
-  text: string = '';
-  tone: string = 'neutral';
+  @Prop text: string = '';
+  @Prop tone: string = 'neutral';
 
   private resolveTone(): SemanticTone {
     if (this.tone === 'primary') return 'primary';

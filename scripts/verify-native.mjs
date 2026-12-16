@@ -27,6 +27,7 @@ const markers = [
   'hmclash_kernel_test_delay',
   'hmclash_kernel_probe_delays',
   'hmclash_kernel_connections',
+  'hmclash_kernel_groups',
   'hmclash_kernel_set_home_dir',
   'hmclash_kernel_traffic_collect',
   'hmclash_kernel_traffic',

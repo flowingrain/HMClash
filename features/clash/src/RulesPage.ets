@@ -1,4 +1,4 @@
-import type { ClashRule } from '@hmclash/clash-core';
+import type { ClashRule, RuleProviderInfo } from '@hmclash/clash-core';
 import { COLORS, FONT, RADIUS, SPACING } from '@hmclash/shared';
 import { appStore, type AppSnapshot } from './app-store';
 import { StatusBadge } from './StatusBadge';
@@ -56,6 +56,50 @@ export struct RulesPage {
         StatusBadge({ text: `${this.state.rules.length} 条规则`, tone: 'neutral' })
         Blank()
       }.width('100%')
+
+      if (this.state.ruleProviders.length > 0) {
+        Column({ space: SPACING.sm }) {
+          Text('规则集（rule-provider，只读管理）')
+            .fontSize(FONT.base)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(COLORS.textPrimary)
+            .width('100%')
+          ForEach(
+            this.state.ruleProviders,
+            (provider: RuleProviderInfo) => {
+              Row({ space: SPACING.sm }) {
+                Column({ space: 2 }) {
+                  Text(`${provider.name} · ${provider.behavior}`)
+                    .fontSize(FONT.sm)
+                    .fontColor(COLORS.textPrimary)
+                  Text(provider.detail)
+                    .fontSize(FONT.xs)
+                    .fontColor(COLORS.textFaint)
+                }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+                StatusBadge({
+                  text: provider.state === 'updated' ? '已更新' : provider.state === 'failed' ? '失败' : '待更新',
+                  tone: provider.state === 'updated' ? 'success' : provider.state === 'failed' ? 'danger' : 'neutral',
+                })
+                Button('更新')
+                  .fontSize(FONT.xs)
+                  .height(30)
+                  .borderRadius(RADIUS.sm)
+                  .backgroundColor(COLORS.primarySoft)
+                  .fontColor(COLORS.primary)
+                  .onClick(() => {
+                    void appStore().updateRuleProvider(provider.name);
+                  })
+              }.width('100%')
+            },
+            (provider: RuleProviderInfo) => `${provider.name}/${provider.state}/${provider.detail}`,
+          )
+        }
+        .width('100%')
+        .padding(SPACING.md)
+        .borderRadius(RADIUS.md)
+        .backgroundColor(COLORS.card)
+        .border({ width: 1, color: COLORS.border })
+      }
 
       TextInput({ placeholder: '搜索规则原文 / 类型 / 策略', text: this.query })
         .width('100%')

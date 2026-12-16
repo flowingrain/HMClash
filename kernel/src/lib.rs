@@ -199,7 +199,10 @@ impl Kernel {
             meow_common::set_bootstrap_host_resolver(Arc::new(JsBootstrapResolver));
         }
 
-        let config = meow_config::load_config_from_str(config_yaml)
+        let raw_config = meow_config::parse_raw_yaml(config_yaml)
+            .map_err(|e| format!("parse config: {e:#}"))?;
+        let provider_cache_dir = meow_config::meow_config_dir();
+        let config = meow_config::build_config(raw_config, Some(provider_cache_dir.as_path()))
             .await
             .map_err(|e| format!("load config: {e:#}"))?;
 
@@ -1343,7 +1346,10 @@ pub unsafe extern "C" fn hmclash_kernel_probe_delays(
         }
     };
     let result = runtime.block_on(async move {
-        let config = meow_config::load_config_from_str(&config_yaml)
+        let raw_config = meow_config::parse_raw_yaml(&config_yaml)
+            .map_err(|e| format!("parse config: {e:#}"))?;
+        let provider_cache_dir = meow_config::meow_config_dir();
+        let config = meow_config::build_config(raw_config, Some(provider_cache_dir.as_path()))
             .await
             .map_err(|e| format!("load config: {e:#}"))?;
         if config.dns.enabled {
@@ -1459,6 +1465,72 @@ pub unsafe extern "C" fn hmclash_kernel_connections(
         "records": records,
     })
     .to_string();
+    write_err(out_buf, out_cap, &text);
+    0
+}
+
+/// 读取运行中内核的策略组快照：仅用于观察（成员、当前成员、存活/延迟），
+/// 不改变任何选择；`load-balance` 的 `current` 只是代表成员，不代表单出口。
+#[no_mangle]
+pub unsafe extern "C" fn hmclash_kernel_groups(
+    out_buf: *mut c_char,
+    out_cap: c_int,
+    err_buf: *mut c_char,
+    err_cap: c_int,
+) -> c_int {
+    write_err(err_buf, err_cap, "");
+    if out_buf.is_null() || out_cap <= 0 {
+        write_err(err_buf, err_cap, "output buffer is invalid");
+        return 1;
+    }
+    write_err(out_buf, out_cap, "");
+    let tunnel = match RUNTIME.lock() {
+        Ok(guard) => match guard.as_ref() {
+            Some(state) => state.tunnel.clone(),
+            None => {
+                write_err(err_buf, err_cap, "kernel is not running");
+                return 1;
+            }
+        },
+        Err(_) => {
+            write_err(err_buf, err_cap, "runtime state poisoned");
+            return 1;
+        }
+    };
+    let route = tunnel.route_snapshot();
+    let mut names: Vec<String> = route
+        .proxies
+        .iter()
+        .filter(|(_, proxy)| proxy.members().is_some() || proxy.member_proxies().is_some())
+        .map(|(name, _)| name.to_string())
+        .collect();
+    names.sort();
+    let mut groups = Vec::new();
+    for name in names {
+        let Some(proxy) = route.proxies.get(name.as_str()) else {
+            continue;
+        };
+        let members = proxy.members().unwrap_or_default();
+        let mut member_states = Vec::new();
+        for member in proxy.member_proxies().unwrap_or_default() {
+            member_states.push(serde_json::json!({
+                "name": member.name(),
+                "alive": member.alive(),
+                "delay": member.last_delay(),
+            }));
+        }
+        groups.push(serde_json::json!({
+            "name": name,
+            "type": format!("{:?}", proxy.adapter_type()),
+            "current": proxy.current().unwrap_or_default(),
+            "members": members,
+            "alive": proxy.alive(),
+            "delay": proxy.last_delay(),
+            "testUrl": proxy.test_url().unwrap_or_default(),
+            "memberStates": member_states,
+        }));
+    }
+    let text = serde_json::json!({ "groups": groups }).to_string();
     write_err(out_buf, out_cap, &text);
     0
 }

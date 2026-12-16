@@ -34,20 +34,20 @@
 | **v0.9.5** | GeoIP/GeoSite 规则兼容 | 本机缺少 `Country.mmdb` / `geosite.dat` 时不再让整份订阅加载失败 | 已实现（构建与单测验证，真机验收通过）：导入/读取时跳过依赖缺失地理数据库的 `GEOIP`/`GEOSITE` 规则，规则列表为空时补 `MATCH,PROXY` 兜底，并在导入提示中说明 |
 | **v0.9.6** | 内置 Country.mmdb 资源 | 随包携带 `Country.mmdb` 并在运行时安装到应用可写的 meow home，保留 GEOIP 规则语义 | 已实现（构建与真机离线测速验证）：`geodata-install.ets` 复制 rawfile 到 `filesDir/meow`（UI/`:vpn` 两个进程均调用），内核新增 `hmclash_kernel_set_home_dir`；数据库缺失时仍走 v0.9.5 跳过降级 |
 | **v0.9.7** | 延迟测速配置兼容 | 含 GEOIP 规则与 mihomo DNS 代理标签的订阅可正常加载并完成离线测速 | 已实现（构建、单测与真机离线测速验证）：显式注入 `geodata.mmdb-path`，启用内核 `dns-encrypted`，转换 `#DIRECT`/`#RULES`/`#代理名` 后缀并保留规则路由语义 |
-| **v0.10.1** | Release Blocker：provider 兼容 | `proxy-providers` 的 `use` / `include-all` 成员展开、更新与失败回退 | 未实现（计划；契约见 VERSION-CONTRACT） |
-| **v0.10.2** | Release Blocker：全局模式语义 | 全局模式可用代理出站、显式 `GLOBAL` 组语义、无可用代理明确报错 | 未实现（计划；契约见 VERSION-CONTRACT） |
-| **v0.10.3** | Release Blocker：Geo 资源管理 | `Country.mmdb` / `geosite.dat` 统一分发、版本/完整性校验与失败降级 | 未实现（计划；契约见 VERSION-CONTRACT） |
-| **v0.10.4** | Release Blocker：真实订阅兼容 | 脱敏真实订阅验收集覆盖 provider、策略组、rule-provider、协议、DNS、GEO | 未实现（计划；契约见 VERSION-CONTRACT） |
-| **v0.10.5** | Release Blocker：VPN 生命周期 | 连接/断开/授权/失败/前后台/内核退出/通道终止/网络切换下状态一致 | 未实现（计划；契约见 VERSION-CONTRACT） |
-| **v0.10.6** | Release Blocker：节点/模式真实验收 | provider 与真实订阅下节点选择、模式切换、持久化与实际出站一致 | 未实现（计划；契约见 VERSION-CONTRACT） |
-| **v0.10.7** | Release Blocker：连接/流量核心 | 连接记录、字节、规则/出站、流量汇总与历史真机可用且持久化 | 未实现（计划；契约见 VERSION-CONTRACT） |
-| **v0.10.8** | Release Blocker：运行配置一致性 | 区分拉取/解析/校验/内核加载/实际生效五态并正确提示 | 未实现（计划；契约见 VERSION-CONTRACT） |
-| **v0.11.1** | Enhancement：日志页与持久化 | 独立日志页、有界持久化、清理与导出（不阻塞 v1.0） | 未实现（计划；契约见 VERSION-CONTRACT） |
-| **v0.11.2** | Enhancement：连接时长 | 连接 `CreatedAt`/`ClosedAt`、活动/关闭时长与 RDB 迁移（不阻塞 v1.0） | 未实现（计划；契约见 VERSION-CONTRACT） |
-| **v0.11.3** | Enhancement：DNS/IPv6 设置 | DNS/IPv6 设置真实接线并影响内核与 VPN 行为（不阻塞 v1.0） | 未实现（计划；契约见 VERSION-CONTRACT） |
-| **v0.11.4** | Enhancement：rule-provider 管理 | 规则只读、rule-provider 状态/更新、规则匹配解释（不阻塞 v1.0） | 未实现（计划；契约见 VERSION-CONTRACT） |
-| **v0.11.5** | Enhancement：订阅刷新策略 | 前台间隔、恢复检查、系统允许的后台尝试与失败提示（不阻塞 v1.0） | 未实现（计划；契约见 VERSION-CONTRACT） |
-| **v1.0** | 正式发布 | 达成 v0.2.5～v0.3.5、v0.7.1～v0.7.3、v0.8.1～v0.8.4、v0.9.1～v0.9.7 与 v0.10.1～v0.10.8 的退出条件，并通过图标规范资产、无 UDID 依赖 release 签名与重签文档门禁；v0.11.x 不阻塞发布 | 未发布 |
+| **v0.10.1** | Release Blocker：provider 兼容 | `proxy-providers` 的 `use` / `include-all` 成员展开、更新与失败回退 | 已实现（构建、单测、接线验证）：核心 `providers.ts` 解析/过滤/去重/展开；ProfileService 获取缓存与失败回退、单 provider 刷新；内核 provider 缓存目录接线 |
+| **v0.10.2** | Release Blocker：全局模式语义 | 全局模式可用代理出站、显式 `GLOBAL` 组语义、无可用代理明确报错 | 已实现（构建、单测、接线验证）：`mode.ts` 构建 GLOBAL 与默认出站、校验无代理/DIRECT/REJECT；ProfileService 注入 GLOBAL 并校验切换；VPN 连接前复核并报错 |
+| **v0.10.3** | Release Blocker：Geo 资源管理 | `Country.mmdb` / `geosite.dat` 统一分发、版本/完整性校验与失败降级 | 已实现（构建、单测、接线验证）：`geodata-resources.ts` 格式/size/FNV 校验与回退决策；安装器校验后原子替换并保留旧资源；GEOIP/GEOSITE 按可用性分别降级；`fetch:geodata` 获取并生成 manifest |
+| **v0.10.4** | Release Blocker：真实订阅兼容基准 | 脱敏真实订阅夹具 + 可复用端到端回归入口，覆盖解析→provider 展开→策略组→规则/资源→内核启动→实际代理行为 | 已实现（构建与单测验证）：脱敏夹具 + `compat-benchmark.test.ts` 回归入口覆盖 provider/rule-provider/DNS/GEO/协议/regression；真机待验收 |
+| **v0.10.5** | Release Blocker：VPN 生命周期 | 连接/断开/授权/失败/前后台/内核退出/通道终止/网络切换下状态一致 | 已实现（构建、单测、接线验证）：状态机补充 channel_terminated；Extension 销毁上报终止事件；控制器忽略 stopping 阶段迟到失败并转为可重试 failed；生命周期单测覆盖授权拒绝/建立失败/系统终止/重试 |
+| **v0.10.6** | Release Blocker：选择/模式失效归一 | 持久化选择基于当前配置与 provider 成员归一；失效回退可见且可持久化；连接只下发合法值，UI 与实际出站一致 | 已实现（构建、单测、接线验证）：`normalizeSelections` 归一失效/未知选择并回退；ProfileService 归一后持久化并给出警告；v0.10.2 全局校验复用；连接只下发合法选择 |
+| **v0.10.7** | Release Blocker：连接级流量计数与基础分类 | 内核计数器为源的单连接字节、proxy/direct/reject/blocked 分类、按节点/目标/时间汇总与历史持久化 | 已实现（构建、单测、接线验证）：采集→引擎→汇总回归覆盖单连接字节、幂等、blocked 单列不计总量；真机待验收；按应用/站点强识别/QUIC 增强不在范围 |
+| **v0.10.8** | Release Blocker：运行配置一致性 | 区分拉取/解析/校验/内核加载/实际生效五态并正确提示 | 已实现（构建、单测、接线验证）：`refresh-state.ts` 五态模型与摘要；刷新记录各阶段并区分已保存/待生效；已连接刷新后重连并回写内核加载与实际生效结果；真机待验收 |
+| **v0.11.1** | Enhancement：日志页与持久化 | 独立日志页、有界持久化、清理与导出（不阻塞 v1.0） | 已实现（构建、单测、接线验证）：`log-ledger.ts` 脱敏/去重/500 条/7 天；Preferences 持久化；`LogService` 合并/清空/导出文件；导航日志页与首页快捷入口 |
+| **v0.11.2** | Enhancement：连接时长 | 连接 `CreatedAt`/`ClosedAt`、活动/关闭时长与 RDB 迁移（不阻塞 v1.0） | 已实现（构建、单测、接线验证）：`connection-duration.ts` 基于内核 RFC3339 start/end 计算关闭/活动时长；缺失或异常结束时间返回未知不伪造；连接页展示时长徽标；RDB 已持久化 start/end 字段 |
+| **v0.11.3** | Enhancement：默认 DNS 与分流策略 | 缺省订阅默认国内 DIRECT/国外 PROXY 与自动 DNS；自定义 DNS/IPv6 为高级覆盖并真实下发（不阻塞 v1.0） | 已实现（构建、单测、接线验证）：`default-policy.ts` 仅在订阅缺少 DNS/规则时注入默认 DNS 与国内外分流，保留显式配置；`network-settings.ts` 校验/改写高级设置；设置页与重连生效；真机待验收 |
+| **v0.11.4** | Enhancement：rule-provider 管理 | 规则只读、rule-provider 状态/更新、规则匹配解释（不阻塞 v1.0） | 已实现（构建、单测、接线验证）：`rule-providers.ts` 解析/状态/匹配解释/内容校验；ProfileService 手动拉取校验并仅缓存不写订阅；规则页展示状态与更新按钮 |
+| **v0.11.5** | Enhancement：刷新调度与 WorkScheduler | 前台定时/恢复检查 + WorkScheduler 持久化后台延迟任务；统一 `RefreshCoordinator` 与持久化锁/状态；失败保留旧配置、不重启 VPN、不承诺精确执行（不阻塞 v1.0） | 已实现（构建、单测、接线验证）：`refresh-schedule.ts` 持久化状态/锁；`RefreshCoordinator` 统一入口；`HmWorkSchedulerAbility` 独立进程重建上下文并调用既有 `ProfileService.refresh`；Entry 注册持久化任务；真机待验收 |
+| **v1.0** | 正式发布 | 达成 v0.2.5～v0.3.5、v0.7.1～v0.7.3、v0.8.1～v0.8.4、v0.9.1～v0.9.7 与 v0.10.1～v0.10.8 的退出条件，并通过图标规范资产、无 UDID 依赖 release 签名构建与真机安装、换机/证书过期重签文档门禁；v0.11.x 不阻塞发布 | 未发布 |
 
 ## v0.1 配置与通道骨架（历史）
 
@@ -131,13 +131,13 @@ UI 与交互规则独立维护在 [UI-INTERACTION-DESIGN.md](./UI-INTERACTION-DE
 
 | 版本 | 原子交付 | 依赖 / 说明 |
 |---|---|---|
-| v0.10.1 | `proxy-providers` 成员展开与更新 | 配置模型、provider 刷新/失败回退、真实 provider 验证 |
+| v0.10.1 | `proxy-providers` 成员展开与更新 | 配置模型、provider 刷新/失败回退、真实 provider 验证；版本内建立最小 provider 夹具 |
 | v0.10.2 | 全局模式语义修正 | 全局代理语义、无可用代理报错、实际流量验收 |
 | v0.10.3 | GeoIP / GeoSite 资源分发与校验 | `Country.mmdb` 与 `geosite.dat` 统一管理、完整性与失败降级 |
-| v0.10.4 | 真实订阅配置兼容性验收集 | 脱敏配置夹具、关键场景端到端验证 |
+| v0.10.4 | 真实订阅配置兼容性基准与回归测试 | 脱敏夹具集 + 可重复端到端回归入口（解析到实际代理行为） |
 | v0.10.5 | VPN 生命周期与状态一致性 | 全生命周期边界与 UI/内核状态真实一致 |
-| v0.10.6 | 节点选择与模式切换真实功能验收 | provider/真实订阅下选择、切换、持久化与实际出站一致 |
-| v0.10.7 | 连接与流量统计基本可用性 | 记录、字节、规则/出站、汇总与历史持久化 |
+| v0.10.6 | 选择与连接方式失效归一 | 失效持久化选择回退并可见、只下发合法值、重连/重启/刷新后一致 |
+| v0.10.7 | 连接级流量计数与基础分类 | 内核计数器为源的字节、分类、汇总与历史持久化 |
 | v0.10.8 | 订阅更新与运行配置一致性 | 拉取/解析/校验/内核加载/实际生效五态与行为一致 |
 
 ## v0.11 Release Enhancement（可选，不阻塞 v1.0）
@@ -150,7 +150,7 @@ UI 与交互规则独立维护在 [UI-INTERACTION-DESIGN.md](./UI-INTERACTION-DE
 | v0.11.2 | 连接持续时间 | 创建/关闭时间、活动与关闭时长、RDB 迁移，不伪造关闭时间 |
 | v0.11.3 | DNS / IPv6 设置真实接线 | 设置真实影响内核/VPN 行为并验证 |
 | v0.11.4 | rule-provider 状态与更新管理 | 规则只读、provider 状态/更新、匹配解释；不做本地规则编辑 |
-| v0.11.5 | 订阅刷新策略完善 | 前台间隔、恢复检查、允许的后台尝试与失败提示 |
+| v0.11.5 | 订阅刷新调度与生命周期管理 | 调度触发与失败提示；复用既有刷新/更新链路，不重复实现拉取、校验或 provider 更新 |
 
 ## v1.0 对外稳定与发布门禁
 
@@ -158,8 +158,8 @@ v1.0 范围按 [V1.0-SCOPE.md](./V1.0-SCOPE.md) 收敛为 Release Blocker / Rele
 
 性能、崩溃、包体、隐私与用户文档；核心能力未达标前不进入 v1.0。发布前还须通过两项独立门禁：
 
-- **图标资产**：提供符合 HarmonyOS 规范的分层图标/多尺寸资产，清理脚本占位产物；不单独占用功能版本号。
-- **签名与重签规范**：使用不绑定调试 UDID 的 release 证书与 profile，并在文档中写明换机及证书过期后的重新签名步骤。
+- **图标资产**：提供符合 HarmonyOS 规范的分层图标/多尺寸资产，清理脚本占位产物并核验打包后的应用图标；不单独占用功能版本号。
+- **签名与重签规范**：使用不绑定调试 UDID 的 release 证书与 profile；用该签名构建的 release HAP 在未列入调试 profile 的设备上安装并启动；文档写明换机、证书过期或证书/密钥变更后的重新签名步骤；仓库不提交真实密钥与签名材料。
 
 ## 候选与延后项
 

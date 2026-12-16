@@ -34,6 +34,7 @@ int hmclash_kernel_probe_delays(const char *config_yaml, const char *names_json,
                                 char *err_buf, int err_cap);
 int hmclash_kernel_connections(char *out_buf, int out_cap,
                                char *err_buf, int err_cap);
+int hmclash_kernel_groups(char *out_buf, int out_cap, char *err_buf, int err_cap);
 int hmclash_kernel_set_home_dir(const char *path, char *err_buf, int err_cap);
 int hmclash_kernel_traffic_collect(uint64_t after_cursor, char *out_buf, int out_cap,
                                    int *needed_out, char *err_buf, int err_cap);
@@ -875,6 +876,22 @@ napi_value Connections(napi_env env, napi_callback_info info) {
   return resultObject;
 }
 
+napi_value Groups(napi_env env, napi_callback_info info) {
+  std::vector<char> output(256 * 1024);
+  output[0] = '\0';
+  char error[kMaxErrorLen] = {0};
+  int rc = hmclash_kernel_groups(output.data(), static_cast<int>(output.size()),
+                                 error, static_cast<int>(sizeof(error)));
+  if (rc != 0) {
+    return Err(env, "GROUPS_FAILED", error[0] != '\0' ? error : "groups query failed");
+  }
+  napi_value resultObject = Ok(env);
+  napi_value resultsValue = nullptr;
+  napi_create_string_utf8(env, output.data(), NAPI_AUTO_LENGTH, &resultsValue);
+  napi_set_named_property(env, resultObject, "results", resultsValue);
+  return resultObject;
+}
+
 napi_value TrafficCollect(napi_env env, napi_callback_info info) {
   size_t argc = 1;
   napi_value args[1] = {nullptr};
@@ -1010,6 +1027,7 @@ static napi_value Init(napi_env env, napi_value exports) {
       {"testDelay", nullptr, TestDelay, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"probeDelays", nullptr, ProbeDelays, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"connections", nullptr, Connections, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"groups", nullptr, Groups, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"trafficCollect", nullptr, TrafficCollect, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"setHomeDir", nullptr, SetHomeDir, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"setMode", nullptr, SetMode, nullptr, nullptr, nullptr, napi_default, nullptr},

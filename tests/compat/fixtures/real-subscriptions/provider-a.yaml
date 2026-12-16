@@ -1,0 +1,18 @@
+proxies:
+  - name: HK-01
+    type: vmess
+    server: hk.example.com
+    port: 443
+    uuid: 00000000-0000-0000-0000-000000000001
+    alterId: 0
+    cipher: auto
+  - name: JP-01
+    type: trojan
+    server: jp.example.com
+    port: 443
+    password: fixture-password
+    sni: jp.example.com
+  - name: filtered-out
+    type: ss
+    server: ss.example.com
+    port: 8388

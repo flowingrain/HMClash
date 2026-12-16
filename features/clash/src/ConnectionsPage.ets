@@ -3,12 +3,14 @@ import type {
   TrafficConnectionNote,
   TrafficConnectionRecord,
 } from '@hmclash/clash-core';
+import { connectionDurationMs } from '@hmclash/clash-core';
 import {
   COLORS,
   FONT,
   RADIUS,
   SPACING,
   formatBytes,
+  formatDuration,
   hostSourceLabel,
 } from '@hmclash/shared';
 import { appStore, type AppSnapshot } from './app-store';
@@ -90,6 +92,12 @@ export struct ConnectionsPage {
   private recordChain(record: TrafficConnectionRecord): string {
     if (record.chains.length === 0) return record.leaf.length > 0 ? record.leaf : '未知出站';
     return record.chains.join(' → ');
+  }
+
+  private durationLabel(record: TrafficConnectionRecord): string {
+    const duration = connectionDurationMs(record, Date.now());
+    if (duration === null) return record.closed ? '时长未知' : '时长计算中';
+    return `时长 ${formatDuration(duration)}`;
   }
 
   private isBlocked(record: TrafficConnectionRecord): boolean {
@@ -281,6 +289,10 @@ export struct ConnectionsPage {
                     Text(record.network.length > 0 ? record.network : '未知网络')
                       .fontSize(FONT.xs)
                       .fontColor(COLORS.textMuted)
+                    StatusBadge({
+                      text: this.durationLabel(record),
+                      tone: 'neutral',
+                    })
                   }.width('100%')
                   Text(
                     this.isBlocked(record)

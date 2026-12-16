@@ -75,6 +75,24 @@ interface ClashProfile {
 - `selection.ts` 将 `type: select` 策略组归一化为「组名 + 成员 + 当前选择」；保存值失效时回退首成员，与内核 `SelectorGroup` 默认一致；成员带 `testable` 标记用于跳过 `DIRECT`/`REJECT` 等内置策略。
 - 连接模式优先级：`ClashProfile.mode` 覆盖值 > 配置内容中的 `mode`（缺省 `rule`）。模式与选择均按配置档案隔离。
 
+### 3.4 模式、策略组与出口约束（架构约束 A–H）
+
+> 本节是设计约束：标注「已实现」的为当前代码事实，其余为后续实现目标，未实现前不得在 UI 或文档中宣称已完成。
+
+- **A（已实现）**：连接模式 `rule` / `global` / `direct` 与策略组（`proxy-groups`）是两个不同层次；Mode 决定路由决策方式，策略组决定策略标识符最终使用哪个出口。
+- **B（已实现）**：规则目标（policy）可以是策略组、具体代理节点或内置出站（`DIRECT`/`REJECT` 等），不一定经过策略组。
+- **C（应用层预检已实现，内核亦有校验）**：策略组支持嵌套；`core/clash-core/src/group-graph.ts` 在应用层检测重复组名、悬空成员引用与嵌套循环（含自动补建的 `GLOBAL` 引入的循环），连接前阻断并给出明确错误；内核 `meow-config` 也会拒绝组成员循环。
+- **D（已实现）**：所有策略组都可观察，是否允许手动选择由类型决定：
+  - `select`：手动选择成员并持久化；
+  - `url-test` / `fallback`：展示当前自动选择成员、成员健康/延迟，不允许 UI 手动指定当前成员；
+  - `load-balance`：按连接轮询/一致性哈希等策略分配，不存在唯一「当前节点」，只展示成员与健康/延迟，不把 `Proxy::current()` 的首个存活成员当成实际出口。
+- **E（已实现）**：`GLOBAL` 优先保留订阅声明；订阅未声明时才自动补建。自动 `GLOBAL` 不包含自身，覆盖内联/provider 展开节点与策略组及 `DIRECT`/`REJECT`，默认主出站镜像内核主目标规则；provider 刷新失败保留旧缓存，自动 `GLOBAL` 随当前配置动态重建。
+- **F（已实现）**：首页与代理页区分「当前模式 / 当前策略组 / 组内选择（或自动组状态） / 最终实际出口」。嵌套 `PROXY -> Auto -> HK-01` 必须解析到最终出口；`load-balance` 显示为「负载均衡（多出口）」；`DIRECT`/`REJECT`/无法解析分别明确标注，不把策略组名当成实际节点。
+- **G（已实现）**：默认国内外分流属于**规则层**，不新增第四种 Mode；订阅缺少规则时注入国内 DIRECT / 其余 PROXY 默认规则，订阅已有规则则保留，缺 `MATCH` 仅补兜底；默认 DNS 与规则协同（`respect-rules`），仅在订阅无 `dns:` 且用户未填高级自定义 DNS 时注入。
+- **H（已实现，需持续回归）**：订阅更新不得无故覆盖用户策略组选择：`normalizeSelections` 保留仍合法的选择，失效选择回退并持久化/可见，未知组选择不下发内核；GLOBAL 选择同样按当前成员归一。
+
+**自动策略组数据来源**：meow-rs `Proxy` trait 已提供 `members()`、`member_proxies()`、`current()`、`alive()`、`last_delay()`、`test_url()`；HMClash 通过 `hmclash_kernel_groups` / NAPI `groups()` 暴露运行中策略组快照，供自动组只读观察与 F 项嵌套出口追踪使用。
+
 ## 4. 运行状态与进程协作
 
 ### 4.1 状态机
@@ -91,12 +109,13 @@ interface ClashProfile {
 | `VPN_TRAFFIC_EVENT` | `:vpn` → UI | 累计 rx/tx 字节（每 500 ms 轮询） |
 | `VPN_DELAY_REQUEST_EVENT` / `VPN_DELAY_RESULT_EVENT` | UI ⇄ `:vpn` | 已连接状态下请求节点延迟探测与回传结果 |
 | `VPN_CONNECTIONS_REQUEST_EVENT` / `VPN_CONNECTIONS_RESULT_EVENT` | UI ⇄ `:vpn` | 请求/返回活动与最近关闭连接记录 |
+| `VPN_GROUPS_REQUEST_EVENT` / `VPN_GROUPS_RESULT_EVENT` | UI ⇄ `:vpn` | 请求/返回运行中内核的策略组快照（只读） |
 
-连接控制参数通过 `want.parameters` 传入：`clashConfig`（生效配置原文）、`clashSelections`（策略组选择表 JSON）、`clashMode`（连接方式）。
+连接控制参数通过 `want.parameters` 传入：`clashConfig`（生效配置原文）、`clashSelections`（策略组选择表 JSON）、`clashMode`（连接方式）、`clashSession`（本次连接尝试唯一标识；状态事件回传同一标识，UI 丢弃已销毁扩展迟到的终止事件，避免重连竞态被误判失败）。
 
 ### 4.3 连接生命周期
 
-1. UI `VpnController.connect()` 读取激活配置、选择表与连接模式，调用 `vpnExtension.startVpnExtensionAbility(want)`，启动 30 秒超时计时并监听公共事件与授权结果。
+1. UI `VpnController.connect()` 轮换连接会话标识，读取激活配置、选择表与连接模式，调用 `vpnExtension.startVpnExtensionAbility(want)`，启动 30 秒超时计时并监听公共事件与授权结果。
 2. 系统授权后执行 `HmVpnExtAbility.onCreate()`：解析参数，创建 `VpnConnection`；`generateVpnId()` → `create(VpnConfig)` 建立 TUN 与默认路由。
 3. 取得 TUN fd 后调用 `kernelBridge().start(config, tunFd, callbacks)`；`protect` 回调走 `VpnConnection.protect(fd)`，`resolve` 回调走 `connection.getAddressesByName(host)`。
 4. 内核就绪后，扩展依次应用 `clashMode`（`setMode`）和选择表（`select`），发布 `VPN_STATUS_EVENT(established=true)`；UI 将状态推进到 `connected` 并申请后台连续任务。
@@ -146,7 +165,7 @@ interface ClashProfile {
 
 ### 6.1 当前结构
 
-页面结构、导航与交互规范以 [UI-INTERACTION-DESIGN.md](./UI-INTERACTION-DESIGN.md) 为唯一权威；本节只记录组件分工。`features/clash/` 采用 `AppShell` + 共享状态层 + 独立页面：`AppShell` 在手机竖屏用顶部应用栏 + 底部四项一级导航（首页/代理/配置/设置）+ 二级页返回，宽屏/横屏用常驻侧栏列出全部页面（入口分组与宽度阈值在 `shared/src/navigation.ts`，设计尺度在 `shared/src/theme.ts`）；页面包括 `HomePage`、`ProxyPage`、`ProfilesPage`、`ConnectionsPage`、`TrafficPage`、`RulesPage` 与 `SettingsPage`。`AppStore` 统一维护 VPN 快照、档案、当前配置/规则、模式、策略组选择、测速结果、切换状态、连接记录、流量账本快照与提示消息，各页面只读取同一快照并调用 store 动作，不各自维护业务状态；底层业务仍由 `VpnController`（VPN、流量、测速、连接记录）、`ProfileService`（档案、选择、模式、刷新）与 `TrafficService`（账本查询/清理/保留期）单例提供。
+页面结构、导航与交互规范以 [UI-INTERACTION-DESIGN.md](./UI-INTERACTION-DESIGN.md) 为唯一权威；本节只记录组件分工。`features/clash/` 采用 `AppShell` + 共享状态层 + 独立页面：`AppShell` 在手机竖屏用顶部应用栏 + 底部四项一级导航（首页/代理/配置/设置）+ 二级页返回，宽屏/横屏用常驻侧栏列出全部页面（入口分组与宽度阈值在 `shared/src/navigation.ts`，设计尺度在 `shared/src/theme.ts`）；页面包括 `HomePage`、`ProxyPage`、`ProfilesPage`、`ConnectionsPage`、`TrafficPage`、`RulesPage`、`LogsPage` 与 `SettingsPage`。`AppStore` 统一维护 VPN 快照、档案、当前配置/规则、模式、策略组选择与运行快照、测速结果、切换状态、连接记录、流量账本快照、网络设置、调度状态、日志与提示消息，各页面只读取同一快照并调用 store 动作，不各自维护业务状态；底层业务仍由 `VpnController`（VPN、流量、测速、连接与策略组快照）、`ProfileService`（档案、选择、模式、刷新、rule-provider）、`TrafficService`（账本查询/清理/保留期）、`LogService`（有界日志）与 `NetworkSettingsService` 单例提供。
 
 状态一致性要点：实时速率由 `shared` 累计值差分计算并与累计量分列；当前节点摘要取自激活 select 组；节点/模式切换等待扩展确认后报成功，扩展 `setMode`/`select` 失败会中止启动并回传错误；测速结果为 `success`/`timeout`/`failed` 结构化状态；连接记录经 `core/clash-core/src/connections.ts` 解析为结构化摘要；激活档案不显示「使用」，删除需确认，订阅刷新失败就地展示。
 
@@ -165,14 +184,14 @@ interface ClashProfile {
 
 | 页面/能力 | 后端数据来源 | 结构约束 |
 |---|---|---|
-| 首页仪表盘/当前节点摘要/实时速率 | `VPN_TRAFFIC_EVENT` 累计值差分、`selectionGroups` 数据 | 实时速率需按时间差计算，累计量单列 |
-| 代理页（select 组/节点/测速） | `selection.ts`、`ProfileStorePort.getSelections`、测速 C ABI | 只覆盖 `proxies:` 直接声明的 select 组；provider 成员与自动组不可手动选 |
-| 配置页（导入/激活/刷新） | `ProfileService`、Preferences、`subscription-scheduler` | 旧档案无 URL 不能刷新；刷新失败保留旧配置 |
-| 连接页（活跃/最近关闭记录） | 内核游标采集 `trafficCollect(0)` + RDB `trafficService.listConnections` | 单连接字节、命中规则、出站链与状态；TLS/HTTP 连接显示嗅探到的 SNI/Host，其余保留 IP 并标明来源；不含应用归属 |
+| 首页仪表盘/当前节点摘要/实时速率 | `VPN_TRAFFIC_EVENT` 累计值差分、`selectionGroups` / 策略组运行快照 `groups()` | 实时速率按时间差计算、累计量单列；当前节点摘要区分模式/当前策略组/选择/最终实际出口，不把策略组名冒充实际节点 |
+| 代理页（全部策略组/节点/测速） | `selection.ts`、`ProfileStorePort.getSelections`、`proxyGroups` 与内核 `groups()` 快照、测速 C ABI | `select` 组提供手动切换；`url-test`/`fallback`/`load-balance` 只读展示类型、成员、当前成员（load-balance 不显示唯一节点）、健康/延迟与测速 |
+| 配置页（导入/激活/刷新） | `ProfileService`、Preferences、`RefreshCoordinator` + WorkScheduler | 旧档案无 URL 不能刷新；刷新失败保留旧配置；前台/后台共用持久化锁与刷新入口 |
+| 连接页（活跃/最近关闭记录） | 内核游标采集 `trafficCollect(0)` + RDB `trafficService.listConnections` | 单连接字节、命中规则、出站链、时长与状态；TLS/HTTP 连接显示嗅探到的 SNI/Host，其余保留 IP 并标明来源；不含应用归属 |
 | 流量页（汇总/历史/节点/目标） | `TrafficService.snapshot(range)`（RDB 账本） | 与连接页共享同一采集/账本源；总流量不含 blocked；IP 目标标为 IP 来源，不展示应用维度 |
-| 规则页（只读） | `ClashConfig.rules` | 不支持编辑、规则集与 rule-provider |
-| 日志页 | 内核日志与连接备注随采集快照进入连接页 | 独立日志页与持久化尚未实现，不加入口 |
-| 设置页 | 只读信息项 + 流量历史保留期与清理 | IPv6/DNS/主题/语言/通知/启动行为未接线前不展示假开关 |
+| 规则页（只读 + rule-provider） | `ClashConfig.rules`、`rule-providers.ts`、`ProfileService.refreshRuleProvider` | 只读规则与规则集状态/手动更新；不改写订阅规则本体，不支持本地规则编辑 |
+| 日志页 | `LogService` 有界持久化账本 + 内核采集日志 | 最近 500 条/7 天、脱敏去重、清空与导出文件 |
+| 设置页 | 静态能力说明 + 流量保留期/清理 + DNS/IPv6 高级设置 + 订阅刷新调度状态 | 无后台能力的不做空开关；默认策略为自动 DNS + 规则层国内直连/国外代理，自定义 DNS 仅为高级覆盖 |
 
 ### 6.5 视觉规范
 
@@ -229,13 +248,13 @@ interface ClashProfile {
 
 ## 9. 已知限制
 
-- 节点选择覆盖配置中 `type: select` 的策略组，但只展开组内直接声明的 `proxies` 成员；`proxy-providers` 的 `use`/`include-all` 成员未展开，`url-test`/`fallback` 等自动组不可作为独立可选手动指定；已连接切换依赖断开重连，不支持热切换。
-- 分享链接生成的 Clash YAML 不含 `GLOBAL` 组；当前内核在全局模式无 `GLOBAL` 组时回退 DIRECT，因此「全局」模式并不等于强制走代理。分享链接节点默认 `udp: true` 以支持 DNS/QUIC；若节点本身不支持 UDP，仍会在连接备注/内核日志中看到 UDP 拨号失败。
-- 节点测速是 HTTP 延迟/可用性探测，不是带宽测速；仅覆盖当前激活 select 策略组的可测成员，内置策略不参与；结果只在界面内存保留。含 GEOIP 规则与 mihomo DNS 代理标签的订阅可正常加载并完成离线测速。
-- 连接记录/流量历史：内核侧采集保留单会话活动连接与最多 4096 条已关闭记录，账本保留期默认 30 天（可设 7/30/90 天）；仍不含连接时长与应用归属（RDB 预留 `app_id` 可空列）。
-- 流量目标来源中 `sni` 表示嗅探得到的主机名（内核不区分 TLS SNI 与 HTTP Host 嗅探时统一归此来源），`http_host` 用于 HTTP/HTTPS 入站携带的主机，`dns` 用于客户端/DNS 解析得到的域名，`ip` 表示无可靠域名仅保留 IP；UDP/QUIC 与非 HTTP/TLS 连接没有可靠域名。
-- 订阅刷新仅在应用进程存活期间每 6 小时执行；没有独立后台调度；旧档案未保存 URL 的需重新导入后才能刷新；分享链接暂不支持 `hysteria2`/`tuic` 与带 `plugin` 的 `ss`。
-- 独立日志页与日志持久化尚未实现（连接页可展开最近内核日志与连接备注）；规则编辑/规则集/rule-provider、DNS/IPv6/深色模式/语言/通知/启动行为设置尚无后端接线，不在 UI 提供空入口。
-- `Country.mmdb` 不随公开仓库分发，本地构建需放到 `entry/src/main/resources/rawfile/Country.mmdb`；缺失时跳过依赖 GeoIP/GeoSite 的规则。`geosite.dat` 仍未内置，缺少该文件时 `GEOSITE` 规则会被跳过；mihomo DNS 的 `#DIRECT`/`#RULES`/`#代理名` 后缀已在配置读取时转换为 meow-rs 语法。
+- 自动策略组 `url-test`/`fallback`/`load-balance` 仍不可作为独立可手动选择的 `select` 组；通过内核组快照只读展示其当前成员/健康/延迟，`load-balance` 不归约为单一节点。已连接切换依赖断开重连，不支持热切换。
+- 分享链接生成的 Clash YAML 不含 `GLOBAL` 组；HMClash 自动补建 `GLOBAL`（订阅已声明则保留），无可用代理时全局模式明确拒绝连接；分享链接节点默认 `udp: true` 以支持 DNS/QUIC。
+- 节点测速是 HTTP 延迟/可用性探测，不是带宽测速；默认覆盖当前激活 select 策略组的可测成员，内置策略不参与；结果只在界面内存保留。含 GEOIP 规则与 mihomo DNS 代理标签的订阅可正常加载并完成离线测速。
+- 连接记录/流量历史：内核侧采集保留单会话活动连接与最多 4096 条已关闭记录，账本保留期默认 30 天（可设 7/30/90 天）；连接时长基于内核 RFC3339 start/end 计算（`connection-duration.ts`），仍不含应用归属（RDB 预留 `app_id` 可空列）。
+- 流量目标来源中 `sni` 表示嗅探得到的主机名（内核不区分 TLS SNI 与 HTTP Host 嗅探时统一归为此来源），`http_host` 用于 HTTP/HTTPS 入站携带的主机，`dns` 用于客户端/DNS 解析得到的域名，`ip` 表示无可靠域名仅保留 IP；UDP/QUIC 与非 HTTP/TLS 连接没有可靠域名。
+- 订阅刷新：前台每 6 小时检查、恢复前台检查 + WorkScheduler 持久化延迟任务（`HmWorkSchedulerAbility`），前后台共用 `RefreshCoordinator` 与持久化锁/状态；后台执行时点由系统决定，不承诺精确每 6 小时；旧档案未保存 URL 的需重新导入后才能刷新；分享链接暂不支持 `hysteria2`/`tuic` 与带 `plugin` 的 `ss`。
+- 独立日志页与有界持久化日志已实现；rule-provider 提供只读状态与手动更新，不做本地规则编辑；DNS/IPv6 设置与默认 DNS/国内外分流已接线，深色模式/语言/通知/启动行为仍不做空开关。
+- `Country.mmdb`/`geosite.dat` 不随公开仓库分发，本地构建通过 `npm run fetch:geodata` 获取并生成校验 manifest 放进 rawfile；安装器校验后原子替换，失败保留既有有效资源；缺失时按类型跳过 GEOIP/GEOSITE 规则。
 - 后台保活受系统连续任务策略约束，不承诺强制常驻；按应用分流与按应用流量统计尚未实现。
 - 图标为脚本生成的矢量占位资产，非专业设计稿；公开分支只提供 `debug`/`release` 签名配置模板，真实证书、profile 与密码不入库，调试 profile 绑定设备 UDID，换设备或证书过期需重新签名。

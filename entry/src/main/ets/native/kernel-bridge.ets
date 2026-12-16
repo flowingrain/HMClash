@@ -1,5 +1,6 @@
 import {
   connections as nativeConnections,
+  groups as nativeGroups,
   onTraffic as nativeOnTraffic,
   protectDone as nativeProtectDone,
   resolveDone as nativeResolveDone,
@@ -95,6 +96,15 @@ export class KernelBridge {
     const result: QueryResult = nativeConnections();
     if (!result.ok || result.results === undefined) {
       throw new Error(`读取连接记录失败：${result.code ?? 'UNKNOWN'} ${result.message ?? ''}`);
+    }
+    return result.results;
+  }
+
+  /** 读取运行中内核的策略组快照（JSON 字符串，只读观察）。 */
+  groups(): string {
+    const result: QueryResult = nativeGroups();
+    if (!result.ok || result.results === undefined) {
+      throw new Error(`读取策略组快照失败：${result.code ?? 'UNKNOWN'} ${result.message ?? ''}`);
     }
     return result.results;
   }

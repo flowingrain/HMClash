@@ -10,10 +10,26 @@ export interface ProxyNode {
   readonly raw: Readonly<Record<string, unknown>>;
 }
 
+export interface ProxyProviderDefinition {
+  readonly name: string;
+  readonly type: string;
+  readonly url?: string;
+  readonly path?: string;
+  readonly interval?: number;
+  readonly proxy?: string;
+  readonly filter?: string;
+  readonly excludeFilter?: string;
+  readonly raw: Readonly<Record<string, unknown>>;
+}
+
 export interface ProxyGroup {
   readonly name: string;
   readonly type: string;
   readonly proxies: readonly string[];
+  /** 引用 `proxy-providers` 名称的成员集合。 */
+  readonly use?: readonly string[];
+  /** 是否纳入全部内联节点与 provider 成员。 */
+  readonly includeAll?: boolean;
   readonly url?: string;
   readonly interval?: number;
   readonly raw: Readonly<Record<string, unknown>>;
@@ -31,6 +47,7 @@ export interface ClashConfig {
   readonly mode: ClashMode;
   readonly proxies: readonly ProxyNode[];
   readonly proxyGroups: readonly ProxyGroup[];
+  readonly proxyProviders?: readonly ProxyProviderDefinition[];
   readonly rules: readonly ClashRule[];
   readonly raw: Readonly<Record<string, unknown>>;
 }
@@ -47,6 +64,8 @@ export interface ClashProfile {
   readonly updatedAt?: number;
   /** 用户覆盖的连接方式；未设置时使用配置内容中的 mode。 */
   readonly mode?: ClashMode;
+  /** 最近一次成功获取的 provider 内容快照（按 provider 名），用于展开与失败回退。 */
+  readonly providerCache?: Record<string, string>;
 }
 
 export const DEFAULT_MODE: ClashMode = 'rule';
@@ -55,6 +74,7 @@ export const EMPTY_CONFIG: ClashConfig = {
   mode: DEFAULT_MODE,
   proxies: [],
   proxyGroups: [],
+  proxyProviders: [],
   rules: [],
   raw: {},
 };

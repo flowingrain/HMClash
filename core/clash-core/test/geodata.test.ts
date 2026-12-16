@@ -91,4 +91,25 @@ describe('stripUnavailableGeodataRules', () => {
     expect(result.changed).toBe(false);
     expect(result.content).toBe(content);
   });
+
+  it('only strips rule type whose database is unavailable', () => {
+    const content = [
+      'rules:',
+      '  - GEOIP,CN,DIRECT',
+      '  - GEOSITE,youtube,PROXY',
+      '  - MATCH,PROXY',
+      '',
+    ].join('\n');
+    const onlyMmdb = stripUnavailableGeodataRules(content, { mmdb: true, geosite: false });
+    expect(onlyMmdb.removed).toBe(1);
+    expect(onlyMmdb.content).toContain('GEOIP,CN,DIRECT');
+    expect(onlyMmdb.content).not.toContain('GEOSITE');
+    const onlyGeosite = stripUnavailableGeodataRules(content, { mmdb: false, geosite: true });
+    expect(onlyGeosite.removed).toBe(1);
+    expect(onlyGeosite.content).not.toContain('GEOIP');
+    expect(onlyGeosite.content).toContain('GEOSITE');
+    const both = stripUnavailableGeodataRules(content, { mmdb: true, geosite: true });
+    expect(both.removed).toBe(0);
+    expect(both.changed).toBe(false);
+  });
 });

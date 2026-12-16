@@ -1,21 +1,37 @@
 import type {
+  ClashConfig,
   ClashMode,
   ClashProfile,
   ClashRule,
   SelectionGroup,
+  KernelGroupInfo,
   KernelLogEntry,
+  LedgerLogEntry,
+  RuleProviderInfo,
+  StrategyGroupView,
   SelectionOption,
   TrafficConnectionRecord,
 } from '@hmclash/clash-core';
 import {
+  buildStrategyGroupViews,
+  DEFAULT_NETWORK_SETTINGS,
+  primaryGroupName,
+  validateGroupGraph,
+  parseKernelGroups,
   isShareLinkSubscription,
+  mergeLedgerLogs,
+  sanitizeLogEntry,
+  type NetworkSettings,
   parseClashConfig,
   parseTrafficCollection,
   selectionGroups,
+  summarizeRefreshReport,
 } from '@hmclash/clash-core';
 import { describeError } from '@hmclash/shared';
 import type { DelayOutcome, NavPageId } from '@hmclash/shared';
 import type { TrafficLedgerSnapshot, TrafficRange } from '@hmclash/storage';
+import { logService } from './log-service';
+import { networkSettingsService } from './network-settings-service';
 import { profileService } from './profile-service';
 import { trafficService } from './traffic-service';
 import { vpnController, type VpnSnapshot } from './vpn-controller';
@@ -50,6 +66,8 @@ export interface AppSnapshot {
   readonly rules: ClashRule[];
   readonly mode: ClashMode;
   readonly nodeGroups: SelectionGroup[];
+  readonly strategyGroups: StrategyGroupView[];
+  readonly groupsError: string;
   readonly nodeHint: string;
   readonly activeGroup: string;
   readonly delayOutcomes: Record<string, DelayOutcome>;
@@ -62,7 +80,9 @@ export interface AppSnapshot {
   readonly message: string;
   readonly messageIsError: boolean;
   readonly connectionRecords: TrafficConnectionRecord[];
-  readonly kernelLogs: KernelLogEntry[];
+  readonly kernelLogs: LedgerLogEntry[];
+  readonly networkSettings: NetworkSettings;
+  readonly ruleProviders: RuleProviderInfo[];
   readonly connectionsLoaded: boolean;
   readonly connectionsError: string;
   readonly loadingConnections: boolean;
@@ -93,6 +113,11 @@ export class AppStore {
   private rules: ClashRule[] = [];
   private mode: ClashMode = 'rule';
   private nodeGroups: SelectionGroup[] = [];
+  private strategyGroups: StrategyGroupView[] = [];
+  private groupsError = '';
+  private kernelGroups: KernelGroupInfo[] = [];
+  private activeConfigCache: ClashConfig | null = null;
+  private selectionsCache: Record<string, string> = {};
   private nodeHint = '';
   private activeGroup = '';
   private delayOutcomes: Record<string, DelayOutcome> = {};
@@ -105,7 +130,9 @@ export class AppStore {
   private message = '';
   private messageIsError = false;
   private connectionRecords: TrafficConnectionRecord[] = [];
-  private kernelLogs: KernelLogEntry[] = [];
+  private kernelLogs: LedgerLogEntry[] = [];
+  private networkSettings: NetworkSettings = DEFAULT_NETWORK_SETTINGS;
+  private ruleProviders: RuleProviderInfo[] = [];
   private logSessionId = '';
   private connectionsLoaded = false;
   private connectionsError = '';
@@ -118,7 +145,14 @@ export class AppStore {
   private currentPage: NavPageId = 'home';
 
   private vpnListener: (snapshot: VpnSnapshot) => void = (snapshot: VpnSnapshot): void => {
+    const wasConnected = this.vpn.phase === 'connected';
     this.vpn = snapshot;
+    if (!wasConnected && snapshot.phase === 'connected') {
+      void this.refreshGroups();
+    } else if (wasConnected && snapshot.phase !== 'connected') {
+      this.kernelGroups = [];
+      this.rebuildStrategyGroups();
+    }
     this.notify();
   };
 
@@ -140,6 +174,8 @@ export class AppStore {
       rules: this.rules,
       mode: this.mode,
       nodeGroups: this.nodeGroups,
+      strategyGroups: this.strategyGroups,
+      groupsError: this.groupsError,
       nodeHint: this.nodeHint,
       activeGroup: this.activeGroup,
       delayOutcomes: this.delayOutcomes,
@@ -153,6 +189,8 @@ export class AppStore {
       messageIsError: this.messageIsError,
       connectionRecords: this.connectionRecords,
       kernelLogs: this.kernelLogs,
+      networkSettings: this.networkSettings,
+      ruleProviders: this.ruleProviders,
       connectionsLoaded: this.connectionsLoaded,
       connectionsError: this.connectionsError,
       loadingConnections: this.loadingConnections,
@@ -174,6 +212,8 @@ export class AppStore {
         this.vpnSubscribed = true;
       }
       await this.reload();
+      await this.loadPersistedLogs();
+      this.notify();
       this.started = true;
     } finally {
       this.starting = false;
@@ -209,7 +249,7 @@ export class AppStore {
     const profiles = service.list();
     const activeId = service.getActiveId();
     const content = await service.activeContent();
-    const config = parseClashConfig(content);
+    const config = await service.activeConfig();
     const storedSelections = await service.activeSelections();
     const groups = selectionGroups(config, storedSelections);
     this.profiles = profiles;
@@ -218,13 +258,82 @@ export class AppStore {
     this.rules = config.rules.slice();
     this.mode = await service.activeMode();
     this.nodeGroups = groups;
-    this.nodeHint = this.computeNodeHint(activeId, profiles, content, config.proxies.length, config.proxyGroups.length, groups.length);
+    this.activeConfigCache = config;
+    this.selectionsCache = storedSelections;
+    if (this.vpn.phase === 'connected') {
+      try {
+        const rawGroups = await vpnController().getGroups();
+        this.kernelGroups = parseKernelGroups(rawGroups);
+        this.groupsError = '';
+      } catch (error) {
+        this.kernelGroups = [];
+        this.groupsError = describeError(error);
+      }
+    } else {
+      this.kernelGroups = [];
+      this.groupsError = '';
+    }
+    this.rebuildStrategyGroups();
+    this.networkSettings = await networkSettingsService().load();
+    this.ruleProviders = await service.activeRuleProviders();
+    const computedHint = this.computeNodeHint(activeId, profiles, content, config.proxies.length, config.proxyGroups.length, groups.length);
+    const warnings = service.getSelectionWarnings();
+    if (warnings.length > 0) {
+      this.nodeHint = warnings.join('；');
+    } else if (computedHint.length > 0) {
+      this.nodeHint = computedHint;
+    } else {
+      this.nodeHint = this.configIssueHint(activeId, config);
+    }
     let activeValid = false;
     for (const group of groups) {
       if (group.name === this.activeGroup) activeValid = true;
     }
     if (!activeValid) this.activeGroup = groups.length > 0 ? groups[0].name : '';
     this.notify();
+  }
+
+  private rebuildStrategyGroups(): void {
+    if (this.activeConfigCache === null) {
+      this.strategyGroups = [];
+      return;
+    }
+    this.strategyGroups = buildStrategyGroupViews(
+      this.activeConfigCache,
+      this.selectionsCache,
+      this.kernelGroups,
+    );
+  }
+
+  /** 重新读取运行中内核的策略组快照并刷新只读自动组/嵌套出口视图。 */
+  /** 当前主策略组名称（由页面按 mode 选择 GLOBAL 或首个 select 组）。 */
+  primaryGroup(): string {
+    return primaryGroupName(this.strategyGroups, this.mode, this.activeGroup);
+  }
+
+  async refreshGroups(): Promise<void> {
+    if (this.vpn.phase !== 'connected') {
+      this.kernelGroups = [];
+      this.groupsError = '';
+      this.rebuildStrategyGroups();
+      this.notify();
+      return;
+    }
+    try {
+      const raw = await vpnController().getGroups();
+      this.kernelGroups = parseKernelGroups(raw);
+      this.groupsError = '';
+    } catch (error) {
+      this.groupsError = describeError(error);
+    }
+    this.rebuildStrategyGroups();
+    this.notify();
+  }
+
+  private configIssueHint(activeId: string | null, config: ClashConfig): string {
+    if (activeId === null) return '';
+    const validation = validateGroupGraph(config);
+    return validation.ok ? '' : `策略组配置无效：${validation.errors[0] ?? ''}`;
   }
 
   private computeNodeHint(
@@ -387,6 +496,8 @@ export class AppStore {
     this.notify();
     let persisted = false;
     try {
+      const issue = await profileService().modeIssue(mode);
+      if (issue.length > 0) throw new Error(issue);
       await profileService().setActiveMode(mode);
       persisted = true;
       await this.reload();
@@ -469,11 +580,32 @@ export class AppStore {
     this.clearRefreshError(profileId);
     this.notify();
     try {
-      await profileService().refresh(profileId);
-      this.resetDataViews();
-      await this.reload();
-      const suffix = this.vpn.phase === 'connected' ? '（已连接，重新连接后生效）' : '';
-      this.setMessage(`已刷新订阅${suffix}`);
+      const refreshed = await profileService().refresh(profileId);
+      const activeId = profileService().getActiveId();
+      const isActive = activeId === profileId;
+      if (isActive && this.vpn.phase === 'connected') {
+        this.resetDataViews();
+        await this.reload();
+        try {
+          await vpnController().reconnectAndWait();
+          profileService().markRefreshKernelResult(profileId, true, true, '已重连并加载新配置');
+        } catch (error) {
+          profileService().markRefreshKernelResult(
+            profileId,
+            false,
+            false,
+            `重新连接失败：${describeError(error)}`,
+          );
+        }
+      } else {
+        this.resetDataViews();
+        await this.reload();
+      }
+      const report = profileService().getLastRefreshReport();
+      const summary = report === null
+        ? '已刷新订阅（已保存）'
+        : summarizeRefreshReport(report);
+      this.setMessage(`已刷新订阅「${refreshed.name}」：${summary}`);
     } catch (error) {
       const reason = describeError(error);
       this.setRefreshError(profileId, reason);
@@ -641,27 +773,81 @@ export class AppStore {
   }
 
   private mergeKernelLogs(sessionId: string, entries: readonly KernelLogEntry[]): void {
-    if (sessionId !== this.logSessionId) {
-      this.kernelLogs = [];
-      this.logSessionId = sessionId;
-    }
+    this.logSessionId = sessionId;
     if (entries.length === 0) return;
-    const seen: Record<string, boolean> = {};
-    const merged: KernelLogEntry[] = [];
-    for (const entry of this.kernelLogs) {
-      const key = String(entry.seq);
-      if (seen[key] === true) continue;
-      seen[key] = true;
-      merged.push(entry);
-    }
+    const incoming: LedgerLogEntry[] = [];
     for (const entry of entries) {
-      const key = String(entry.seq);
-      if (seen[key] === true) continue;
-      seen[key] = true;
-      merged.push(entry);
+      incoming.push(sanitizeLogEntry(entry, sessionId));
     }
-    merged.sort((a: KernelLogEntry, b: KernelLogEntry) => a.seq - b.seq);
-    this.kernelLogs = merged.slice(-200);
+    this.kernelLogs = mergeLedgerLogs(this.kernelLogs, incoming);
+    void logService().merge(this.kernelLogs, []);
+  }
+
+  /** 从有界持久化账本载入历史日志并合并当前会话日志。 */
+  private async loadPersistedLogs(): Promise<void> {
+    try {
+      const stored = await logService().load();
+      this.kernelLogs = mergeLedgerLogs(stored, this.kernelLogs);
+    } catch (error) {
+      // 日志持久化失败不影响连接主流程。
+    }
+  }
+
+  async clearKernelLogs(): Promise<void> {
+    this.kernelLogs = [];
+    await logService().clear();
+    this.setMessage('已清空日志');
+    this.notify();
+  }
+
+  async exportKernelLogs(): Promise<void> {
+    if (this.kernelLogs.length === 0) {
+      this.setMessage('暂无可导出的日志', true);
+      this.notify();
+      return;
+    }
+    try {
+      const path = await logService().writeExport(this.kernelLogs);
+      this.setMessage(path.length > 0 ? `日志已导出：${path}` : '日志已整理为导出文本（未配置文件写入）');
+    } catch (error) {
+      this.setMessage(`导出日志失败：${describeError(error)}`, true);
+    }
+    this.notify();
+  }
+
+  /** 保存 DNS / IPv6 设置；已连接时重连让新配置真实下发内核。 */
+  async saveNetworkSettings(ipv6: boolean | null, customDns: string): Promise<void> {
+    try {
+      await networkSettingsService().save({ ipv6: ipv6, customDns: customDns });
+      await this.reload();
+      if (this.vpn.phase === 'connected') {
+        await vpnController().reconnectAndWait();
+        this.setMessage('DNS / IPv6 设置已保存并重连生效');
+      } else {
+        this.setMessage('DNS / IPv6 设置已保存，将在下次连接时生效');
+      }
+    } catch (error) {
+      this.setMessage(`保存 DNS / IPv6 设置失败：${describeError(error)}`, true);
+    }
+    this.notify();
+  }
+
+  /** 手动更新单个 rule-provider 并刷新状态；不改写订阅规则本体。 */
+  async updateRuleProvider(name: string): Promise<void> {
+    const activeId = this.activeId;
+    if (activeId === null) {
+      this.setMessage('请先激活一份配置', true);
+      this.notify();
+      return;
+    }
+    try {
+      const info = await profileService().refreshRuleProvider(activeId, name);
+      this.setMessage(info.detail);
+    } catch (error) {
+      this.setMessage(describeError(error), true);
+    }
+    await this.reload();
+    this.notify();
   }
 
   private notify(): void {

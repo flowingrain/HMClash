@@ -11,10 +11,10 @@ const SELECTIONS_KEY = 'selections';
 
 /** 用 Preferences 持久化配置档案与当前激活项。 */
 export class PreferencesProfileStore implements ProfileStorePort {
-  private readonly context: common.UIAbilityContext;
+  private readonly context: common.Context;
   private storePromise: Promise<preferences.Preferences> | null = null;
 
-  constructor(context: common.UIAbilityContext) {
+  constructor(context: common.Context) {
     this.context = context;
   }
 

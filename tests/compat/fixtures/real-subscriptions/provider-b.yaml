@@ -1,0 +1,17 @@
+proxies:
+  - name: SG-01
+    type: vless
+    server: sg.example.com
+    port: 443
+    uuid: 00000000-0000-0000-0000-000000000002
+    tls: true
+    flow: xtls-rprx-vision
+    reality-opts:
+      public-key: fixture-public-key
+      short-id: fixture-short-id
+  - name: US-01
+    type: ss
+    server: us.example.com
+    port: 443
+    cipher: 2022-blake3-aes-128-gcm
+    password: fixture-password

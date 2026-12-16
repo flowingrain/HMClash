@@ -7,10 +7,12 @@
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:compat": "vitest run tests/compat/compat-benchmark.test.ts",
     "typecheck": "tsc --noEmit",
     "check:layering": "node scripts/check-layering.mjs",
     "check:hap": "node scripts/check-hap-skeleton.mjs",
     "build:kernel": "node scripts/build-kernel.mjs",
+    "fetch:geodata": "node scripts/fetch-geodata.mjs",
     "build:verify": "node scripts/verify-native.mjs",
     "build:hap": "node scripts/build-hap.mjs",
     "check": "npm run typecheck && npm run check:layering && npm run check:hap && npm test"

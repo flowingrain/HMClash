@@ -7,6 +7,7 @@ export type NavPageId =
   | 'connections'
   | 'traffic'
   | 'rules'
+  | 'logs'
   | 'settings';
 
 export interface NavEntry {
@@ -30,13 +31,14 @@ export const NAV_ENTRIES: readonly NavEntry[] = [
   { id: 'connections', label: '连接', hint: '活动与最近关闭连接', glyph: '⇋' },
   { id: 'traffic', label: '流量', hint: '分类汇总、节点/目标与历史', glyph: '∿' },
   { id: 'rules', label: '规则', hint: '当前配置规则只读列表', glyph: '≡' },
+  { id: 'logs', label: '日志', hint: '内核日志、清理与导出', glyph: '▤' },
   { id: 'settings', label: '设置', hint: '仅已接线项', glyph: '◎' },
 ];
 
 /** 手机底部导航的一级入口（顺序即展示顺序）。二级页从首页快捷入口/设置进入。 */
 export const PRIMARY_NAV_IDS: readonly NavPageId[] = ['home', 'proxies', 'profiles', 'settings'];
 
-export const SECONDARY_NAV_IDS: readonly NavPageId[] = ['connections', 'traffic', 'rules'];
+export const SECONDARY_NAV_IDS: readonly NavPageId[] = ['connections', 'traffic', 'rules', 'logs'];
 
 export function isPrimaryNav(id: NavPageId): boolean {
   return PRIMARY_NAV_IDS.includes(id);
@@ -108,6 +110,12 @@ export const SETTINGS_INFO: readonly SettingsInfoItem[] = [
     id: 'delay-test',
     label: '延迟测速',
     value: 'HTTP 延迟/可用性探测（默认 5000 ms 超时），不是带宽测速，不改变节点选择或连接。',
+  },
+  /** 日志页在 v0.11 接入后成为二级入口；侧边栏与首页快捷入口均可到达。 */
+  {
+    id: 'logs',
+    label: '日志范围',
+    value: '内核日志脱敏后本地有界保存（最近 500 条、7 天），独立日志页支持清空与导出文本文件。',
   },
   {
     id: 'traffic-ledger',

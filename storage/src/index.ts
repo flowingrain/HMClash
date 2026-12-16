@@ -1,5 +1,8 @@
 import type { ClashProfile } from '@hmclash/clash-core';
 export * from './traffic-store';
+export * from './log-store';
+export * from './settings-store';
+export * from './schedule-store';
 
 /** 配置档案存储端口。平台实现（Preferences）在 entry 层，端口层保持纯 TS。 */
 export interface ProfileStorePort {

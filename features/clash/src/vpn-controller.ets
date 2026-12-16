@@ -7,6 +7,7 @@ import {
   INITIAL_VPN_STATE,
   isShareLinkSubscription,
   parseClashConfig,
+  globalModeIssue,
   type VpnPhase,
   type VpnState,
 } from '@hmclash/clash-core';
@@ -21,6 +22,9 @@ import {
   VPN_CONNECTIONS_RESULT_EVENT,
   VPN_DELAY_REQUEST_EVENT,
   VPN_DELAY_RESULT_EVENT,
+  VPN_GROUPS_REQUEST_EVENT,
+  VPN_GROUPS_RESULT_EVENT,
+  VPN_SESSION_PARAM,
   VPN_STATUS_EVENT,
   VPN_TRAFFIC_EVENT,
   type DelayOutcome,
@@ -87,7 +91,9 @@ export class VpnController {
   private lastTrafficSample: TrafficSample | null = null;
   private pendingDelay: PendingDelay | null = null;
   private pendingConnections: PendingText | null = null;
+  private pendingGroups: PendingText | null = null;
   private backgroundRunning = false;
+  private connectSession = '';
 
   constructor(context: common.UIAbilityContext) {
     this.context = context;
@@ -210,6 +216,41 @@ export class VpnController {
     });
   }
 
+  /** 读取运行中内核的策略组快照（JSON 文本，只读观察）。 */
+  getGroups(): Promise<string> {
+    if (this.state.phase !== 'connected') {
+      return Promise.reject(new Error('请先连接 VPN 后查看策略组运行状态'));
+    }
+    if (this.pendingGroups !== null) {
+      return Promise.reject(new Error('已有策略组状态查询进行中'));
+    }
+    const ticket = `${Date.now()}_${Math.floor(Math.random() * 1_000_000)}`;
+    return new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (this.pendingGroups === null || this.pendingGroups.ticket !== ticket) return;
+        this.pendingGroups = null;
+        reject(new Error('读取策略组状态超时'));
+      }, 10000);
+      this.pendingGroups = { ticket: ticket, resolve: resolve, reject: reject, timer: timer };
+      const options: commonEventManager.CommonEventPublishData = {
+        bundleName: this.context.applicationInfo.name,
+        parameters: { ticket: ticket },
+      };
+      commonEventManager.publish(
+        VPN_GROUPS_REQUEST_EVENT,
+        options,
+        (error: BusinessError) => {
+          if (!error) return;
+          if (this.pendingGroups === null || this.pendingGroups.ticket !== ticket) return;
+          clearTimeout(this.pendingGroups.timer);
+          const pending = this.pendingGroups;
+          this.pendingGroups = null;
+          pending.reject(new Error(`发送策略组请求失败：${error.message ?? 'unknown'}`));
+        }
+      );
+    });
+  }
+
   /** 发起连接并等待扩展确认（connected 或 failed）后再返回。 */
   async connectUntilSettled(timeoutMs: number = CONNECT_TIMEOUT_MS + 5000): Promise<void> {
     await this.connect();
@@ -269,6 +310,8 @@ export class VpnController {
 
   async connect(): Promise<void> {
     if (this.state.phase === 'preparing' || this.state.phase === 'connected') return;
+    // 在进入 preparing 前就轮换会话，旧扩展迟到的终止事件会因会话不匹配被丢弃。
+    this.connectSession = `${Date.now()}_${Math.floor(Math.random() * 1_000_000)}`;
     this.setState(applyVpnEvent(this.state, { type: 'connect', at: Date.now() }));
     this.resetTraffic();
     let requested = false;
@@ -281,11 +324,16 @@ export class VpnController {
           '当前配置中的分享链接无法解析或包含暂不支持的协议（仅支持 vless / vmess / trojan / ss）'
         );
       }
-      const selections = await profileService().activeSelections();
       const mode = await profileService().activeMode();
+      const selections = await profileService().activeSelections();
+      const configObj = await profileService().activeConfig();
+      const configIssue = await profileService().configIssue();
+      if (configIssue.length > 0) throw new Error(configIssue);
+      const issue = globalModeIssue(configObj, mode, selections);
+      if (issue !== null) throw new Error(issue);
       this.startConnectTimer();
       requested = true;
-      await vpnExtension.startVpnExtensionAbility(this.want(config, selections, mode));
+      await vpnExtension.startVpnExtensionAbility(this.want(config, selections, mode, this.connectSession));
       logInfo('已请求启动 VPN Extension，等待隧道建立');
     } catch (error) {
       this.clearConnectTimer();
@@ -296,8 +344,10 @@ export class VpnController {
 
   async disconnect(): Promise<void> {
     if (this.state.phase !== 'connected') return;
+    this.connectSession = '';
     this.rejectPendingDelay('连接已断开');
     this.rejectPendingConnections('连接已断开');
+    this.rejectPendingGroups('连接已断开');
     void this.stopBackgroundKeepAlive();
     this.clearConnectTimer();
     this.setState(applyVpnEvent(this.state, { type: 'disconnect' }));
@@ -322,6 +372,7 @@ export class VpnController {
     config: string = '',
     selections: Record<string, string> = {},
     mode: string = '',
+    session: string = '',
   ): Want {
     const want: Want = {
       bundleName: this.context.abilityInfo.bundleName,
@@ -332,6 +383,7 @@ export class VpnController {
         'clashConfig': config,
         'clashSelections': JSON.stringify(selections),
         'clashMode': mode,
+        'clashSession': session,
       };
     }
     return want;
@@ -352,6 +404,7 @@ export class VpnController {
           VPN_TRAFFIC_EVENT,
           VPN_DELAY_RESULT_EVENT,
           VPN_CONNECTIONS_RESULT_EVENT,
+          VPN_GROUPS_RESULT_EVENT,
         ],
         publisherBundleName: bundleName,
       });
@@ -452,6 +505,11 @@ export class VpnController {
   private handleCommonEvent(data: commonEventManager.CommonEventData): void {
     const parameters = data.parameters ?? {};
     if (data.event === VPN_STATUS_EVENT) {
+      const session = String(parameters[VPN_SESSION_PARAM] ?? '');
+      if (session.length > 0 && session !== this.connectSession) {
+        logInfo(`忽略旧连接会话的 VPN 状态事件：${String(parameters['message'] ?? '')}`);
+        return;
+      }
       const established = parameters['established'] === true;
       this.clearConnectTimer();
       if (established) {
@@ -460,7 +518,19 @@ export class VpnController {
         return;
       }
       const message = String(parameters['message'] ?? '隧道建立失败');
-      this.fail(message);
+      if (this.state.phase !== 'connected' && this.state.phase !== 'preparing') {
+        logWarn(`忽略非活动阶段的失败状态事件：${message}`);
+        return;
+      }
+      if (parameters['terminated'] === true) {
+        this.rejectPendingDelay(message);
+        this.rejectPendingConnections(message);
+        void this.stopBackgroundKeepAlive();
+        this.resetTraffic();
+        this.setState(applyVpnEvent(this.state, { type: 'channel_terminated', message: message }));
+      } else {
+        this.fail(message);
+      }
       this.cleanupExtension();
       return;
     }
@@ -513,6 +583,20 @@ export class VpnController {
       }
       pending.resolve(results);
     }
+    if (data.event === VPN_GROUPS_RESULT_EVENT) {
+      const ticket = String(parameters['ticket'] ?? '');
+      if (this.pendingGroups === null || this.pendingGroups.ticket !== ticket) return;
+      clearTimeout(this.pendingGroups.timer);
+      const pending = this.pendingGroups;
+      this.pendingGroups = null;
+      const results = String(parameters['results'] ?? '');
+      const message = String(parameters['message'] ?? '');
+      if (results.length === 0) {
+        pending.reject(new Error(message.length > 0 ? message : '读取策略组状态失败'));
+        return;
+      }
+      pending.resolve(results);
+    }
   }
 
   private startConnectTimer(): void {
@@ -544,6 +628,7 @@ export class VpnController {
   private fail(message: string): void {
     this.rejectPendingDelay(message);
     this.rejectPendingConnections(message);
+    this.rejectPendingGroups(message);
     void this.stopBackgroundKeepAlive();
     this.resetTraffic();
     this.setState(applyVpnEvent(this.state, { type: 'failed', message }));
@@ -562,6 +647,14 @@ export class VpnController {
     clearTimeout(this.pendingConnections.timer);
     const pending = this.pendingConnections;
     this.pendingConnections = null;
+    pending.reject(new Error(message));
+  }
+
+  private rejectPendingGroups(message: string): void {
+    if (this.pendingGroups === null) return;
+    clearTimeout(this.pendingGroups.timer);
+    const pending = this.pendingGroups;
+    this.pendingGroups = null;
     pending.reject(new Error(message));
   }
 
