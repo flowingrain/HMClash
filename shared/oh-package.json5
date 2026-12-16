@@ -1,0 +1,7 @@
+{
+  "name": "@hmclash/shared",
+  "version": "0.1.0",
+  "description": "格式化、日志与通用文本工具",
+  "main": "src/index.ts",
+  "dependencies": {}
+}

@@ -1,0 +1,23 @@
+{
+  "name": "hmclash",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "HMClash - HarmonyOS 上的 Clash(Mihomo) 客户端",
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "check:layering": "node scripts/check-layering.mjs",
+    "check:hap": "node scripts/check-hap-skeleton.mjs",
+    "build:kernel": "node scripts/build-kernel.mjs",
+    "build:verify": "node scripts/verify-native.mjs",
+    "build:hap": "node scripts/build-hap.mjs",
+    "check": "npm run typecheck && npm run check:layering && npm run check:hap && npm test"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

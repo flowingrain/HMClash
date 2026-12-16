@@ -1,0 +1,11 @@
+{
+  "name": "@hmclash/feature-clash",
+  "version": "0.1.0",
+  "description": "配置导入、连接控制与首页 UI",
+  "main": "src/index.ets",
+  "dependencies": {
+    "@hmclash/clash-core": "file:../../core/clash-core",
+    "@hmclash/storage": "file:../../storage",
+    "@hmclash/shared": "file:../../shared"
+  }
+}

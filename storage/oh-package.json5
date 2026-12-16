@@ -1,0 +1,9 @@
+{
+  "name": "@hmclash/storage",
+  "version": "0.1.0",
+  "description": "配置档案端口与纯内存实现",
+  "main": "src/index.ts",
+  "dependencies": {
+    "@hmclash/clash-core": "file:../core/clash-core"
+  }
+}

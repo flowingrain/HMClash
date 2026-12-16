@@ -1,0 +1,30 @@
+node_modules/
+oh_modules/
+.hvigor/
+.tmp/
+build/
+**/build/
+coverage/
+*.log
+.DS_Store
+.idea/
+.toolchain/
+.vendor/
+!patches/boring-sys-5.6.1/build/
+!patches/boring-sys-5.6.1/deps/boringssl/util/build/
+kernel/target/
+.cxx/
+# 运行时下载的 GeoIP 数据库（体积较大，不入库；本地构建时置于 rawfile）
+entry/src/main/resources/rawfile/Country.mmdb
+# 本地签名材料与凭据（只保留 signing/README.md）
+local.properties
+build-profile.local.json5
+signing/*
+!signing/README.md
+*.p12
+*.p7b
+*.cer
+*.csr
+*.jks
+*.keystore
+*.key

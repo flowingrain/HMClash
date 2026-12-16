@@ -1,0 +1,7 @@
+{
+  "name": "@hmclash/clash-core",
+  "version": "0.1.0",
+  "description": "纯 TypeScript 的 Clash 配置与规则领域模型",
+  "main": "src/index.ts",
+  "dependencies": {}
+}

@@ -1,0 +1,7 @@
+{
+  "module": {
+    "name": "clash_feature",
+    "type": "har",
+    "deviceTypes": ["phone", "tablet"]
+  }
+}

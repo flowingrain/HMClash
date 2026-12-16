@@ -1,0 +1,13 @@
+{
+  "name": "entry",
+  "version": "0.1.0",
+  "description": "HMClash entry HAP",
+  "main": "",
+  "dependencies": {
+    "@hmclash/feature-clash": "file:../features/clash",
+    "@hmclash/clash-core": "file:../core/clash-core",
+    "@hmclash/storage": "file:../storage",
+    "@hmclash/shared": "file:../shared",
+    "libhmclash_napi.so": "file:./src/main/cpp/types/libhmclash_napi"
+  }
+}

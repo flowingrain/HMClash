@@ -1,0 +1,8 @@
+{
+  "modelVersion": "5.0.0",
+  "name": "hmclash",
+  "version": "0.1.0",
+  "description": "HMClash - HarmonyOS 上的 Clash(Mihomo) 客户端",
+  "dependencies": {},
+  "devDependencies": {}
+}

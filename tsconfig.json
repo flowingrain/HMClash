@@ -1,0 +1,31 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "paths": {
+      "@hmclash/clash-core": ["./core/clash-core/src/index.ts"],
+      "@hmclash/storage": ["./storage/src/index.ts"],
+      "@hmclash/shared": ["./shared/src/index.ts"]
+    }
+  },
+  "include": [
+    "core/**/*.ts",
+    "features/**/*.ts",
+    "storage/**/*.ts",
+    "shared/**/*.ts",
+    "vitest.config.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "oh_modules",
+    "build",
+    "**/build/**",
+    "**/hvigorfile.ts"
+  ]
+}

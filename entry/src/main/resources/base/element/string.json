@@ -1,0 +1,24 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "HMClash 客户端"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "HMClash"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "HMClash"
+    },
+    {
+      "name": "vpn_desc",
+      "value": "HMClash 虚拟网卡服务"
+    },
+    {
+      "name": "vpn_label",
+      "value": "HMClash VPN"
+    }
+  ]
+}

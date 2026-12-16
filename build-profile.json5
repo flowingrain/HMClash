@@ -1,0 +1,90 @@
+{
+  "app": {
+    "signingConfigs": [
+      {
+        "name": "debug",
+        "type": "HarmonyOS",
+        "material": {
+          "certpath": "signing/debug/HMClash-debug.cer",
+          "keyAlias": "debugKey",
+          "keyPassword": "CHANGE_ME_DEBUG_KEY_PASSWORD",
+          "profile": "signing/debug/HMClash-debug.p7b",
+          "signAlg": "SHA256withECDSA",
+          "storeFile": "signing/debug/HMClash-debug.p12",
+          "storePassword": "CHANGE_ME_DEBUG_STORE_PASSWORD"
+        }
+      },
+      {
+        "name": "release",
+        "type": "HarmonyOS",
+        "material": {
+          "certpath": "signing/release/HMClash-release.cer",
+          "keyAlias": "releaseKey",
+          "keyPassword": "CHANGE_ME_RELEASE_KEY_PASSWORD",
+          "profile": "signing/release/HMClash-release.p7b",
+          "signAlg": "SHA256withECDSA",
+          "storeFile": "signing/release/HMClash-release.p12",
+          "storePassword": "CHANGE_ME_RELEASE_STORE_PASSWORD"
+        }
+      }
+    ],
+    "products": [
+      {
+        "name": "default",
+        "compatibleSdkVersion": "26.0.0",
+        "targetSdkVersion": "26.0.0",
+        "runtimeOS": "HarmonyOS"
+      }
+    ]
+  },
+  "modules": [
+    {
+      "name": "entry",
+      "srcPath": "./entry",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "clash_core",
+      "srcPath": "./core/clash-core",
+      "targets": [
+        {
+          "name": "default"
+        }
+      ]
+    },
+    {
+      "name": "clash_feature",
+      "srcPath": "./features/clash",
+      "targets": [
+        {
+          "name": "default"
+        }
+      ]
+    },
+    {
+      "name": "storage",
+      "srcPath": "./storage",
+      "targets": [
+        {
+          "name": "default"
+        }
+      ]
+    },
+    {
+      "name": "shared",
+      "srcPath": "./shared",
+      "targets": [
+        {
+          "name": "default"
+        }
+      ]
+    }
+  ]
+}

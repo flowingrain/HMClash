@@ -1,0 +1,30 @@
+[package]
+name = "hmclash-kernel"
+version = "0.2.4"
+edition = "2021"
+
+[lib]
+name = "hmclash_kernel"
+crate-type = ["staticlib"]
+
+[dependencies]
+meow-common = { path = "../.vendor/meow-rs/crates/meow-common" }
+meow-config = { path = "../.vendor/meow-rs/crates/meow-config", default-features = false, features = ["ss", "trojan", "vless", "vless-vision", "vmess", "dns-encrypted"] }
+meow-dns = { path = "../.vendor/meow-rs/crates/meow-dns", default-features = false, features = ["encrypted"] }
+meow-listener = { path = "../.vendor/meow-rs/crates/meow-listener", default-features = false, features = ["listener-mixed"] }
+meow-proxy = { path = "../.vendor/meow-rs/crates/meow-proxy", default-features = false }
+meow-tunnel = { path = "../.vendor/meow-rs/crates/meow-tunnel" }
+meow-lwip = { path = "../.vendor/meow-rs/crates/meow-lwip" }
+serde_json = "1"
+async-trait = "0.1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
+futures = "0.3"
+libc = "0.2"
+tracing = "0.1"
+
+[profile.release]
+opt-level = "z"
+# 与 meow-rs 一致：panic=abort 减小体积，LTO 提升跨 crate 优化。
+lto = true
+codegen-units = 1
+panic = "abort"

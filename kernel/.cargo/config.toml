@@ -1,0 +1,8 @@
+[patch.crates-io]
+# BoringSSL's benchmark regex probe cannot link under the OHOS toolchain;
+# the local copies define BUILD_TESTING=OFF to skip it. See
+# scripts/ohos-rust-env.md for the full explanation.
+boring-sys = { path = "../patches/boring-sys-5.6.1" }
+
+[build]
+target-dir = "target"
