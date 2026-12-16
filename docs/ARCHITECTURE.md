@@ -255,6 +255,6 @@ interface ClashProfile {
 - 流量目标来源中 `sni` 表示嗅探得到的主机名（内核不区分 TLS SNI 与 HTTP Host 嗅探时统一归为此来源），`http_host` 用于 HTTP/HTTPS 入站携带的主机，`dns` 用于客户端/DNS 解析得到的域名，`ip` 表示无可靠域名仅保留 IP；UDP/QUIC 与非 HTTP/TLS 连接没有可靠域名。
 - 订阅刷新：前台每 6 小时检查、恢复前台检查 + WorkScheduler 持久化延迟任务（`HmWorkSchedulerAbility`），前后台共用 `RefreshCoordinator` 与持久化锁/状态；后台执行时点由系统决定，不承诺精确每 6 小时；旧档案未保存 URL 的需重新导入后才能刷新；分享链接暂不支持 `hysteria2`/`tuic` 与带 `plugin` 的 `ss`。
 - 独立日志页与有界持久化日志已实现；rule-provider 提供只读状态与手动更新，不做本地规则编辑；DNS/IPv6 设置与默认 DNS/国内外分流已接线，深色模式/语言/通知/启动行为仍不做空开关。
-- `Country.mmdb`/`geosite.dat` 不随公开仓库分发，本地构建通过 `npm run fetch:geodata` 获取并生成校验 manifest 放进 rawfile；安装器校验后原子替换，失败保留既有有效资源；缺失时按类型跳过 GEOIP/GEOSITE 规则。
+- `Country.mmdb`/`geosite.dat` 不随公开仓库分发：`npm run fetch:geodata` 可从 MetaCubeX/meta-rules-dat 获取并校验，生成校验 manifest 放进 rawfile；`npm run build:hap` 在缺失时自动尝试下载（`HMCLASH_SKIP_GEODATA_FETCH=1` 可跳过），失败时降级继续构建。应用安装器校验后原子替换，失败保留既有有效资源；缺失时按类型跳过 GEOIP/GEOSITE 规则。
 - 后台保活受系统连续任务策略约束，不承诺强制常驻；按应用分流与按应用流量统计尚未实现。
 - 图标为脚本生成的矢量占位资产，非专业设计稿；公开分支只提供 `debug`/`release` 签名配置模板，真实证书、profile 与密码不入库，调试 profile 绑定设备 UDID，换设备或证书过期需重新签名。

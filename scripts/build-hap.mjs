@@ -64,6 +64,30 @@ const task = args.length > 0 ? args : ['assembleHap'];
 const hvigorArgs = [...task, '--no-daemon'];
 const env = { ...process.env, PATH: `${jbrBin};${nodeBin};${process.env.PATH}` };
 
+// 新克隆的仓库没有 GeoIP/GeoSite 二进制产物；构建前尝试自动补齐，失败时降级继续。
+const geodataDir = path.join(root, 'entry', 'src', 'main', 'resources', 'rawfile');
+const geodataFiles = ['Country.mmdb', 'geosite.dat', 'geodata-manifest.json'];
+if (!args.includes('clean')) {
+  const missing = geodataFiles.filter((name) => {
+    const file = path.join(geodataDir, name);
+    return !fs.existsSync(file) || fs.statSync(file).size === 0;
+  });
+  if (missing.length > 0) {
+    if (process.env.HMCLASH_SKIP_GEODATA_FETCH === '1') {
+      console.warn(`[build] Geo 资源缺失（${missing.join(', ')}），已按 HMCLASH_SKIP_GEODATA_FETCH=1 跳过自动下载`);
+    } else {
+      console.log(`[build] Geo 资源缺失（${missing.join(', ')}），尝试自动下载：npm run fetch:geodata`);
+      const fetched = spawnSync(process.execPath, [path.join(root, 'scripts', 'fetch-geodata.mjs')], {
+        cwd: root,
+        stdio: 'inherit',
+      });
+      if (fetched.status !== 0) {
+        console.warn('[build] Geo 资源自动下载失败，继续构建；应用将跳过缺失的 GEOIP/GEOSITE 规则');
+      }
+    }
+  }
+}
+
 /** 收集参与 HAP 的 ArkTS/TS 源码，用于识别陈旧产物。 */
 function collectSources(dir, out = []) {
   if (!fs.existsSync(dir)) return out;
